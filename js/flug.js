@@ -1,6 +1,7 @@
 // Kamera, Schwerelosigkeit, Autopilot und der Fall von der Karte in den Raum.
 import { glatt, mische, WEITE, gedichte } from './welt.js';
 import { Papier, ART, HAUSTIERE, RADIUS } from './papier.js';
+import { Tanz } from './tanz.js';
 
 const FLACH = (12 * Math.PI) / 180; // fast ohne Perspektive: wirkt wie eine Karte
 const winkel = (d) => Math.atan2(Math.sin(d), Math.cos(d));
@@ -23,6 +24,50 @@ function drehe(a, gier, nick, roll = 0) {
 function winkelAus({ f, r }) {
   const n = Math.asin(Math.max(-1, Math.min(1, f[1]))), g = Math.atan2(-f[0], -f[2]), cg = Math.cos(g), sg = Math.sin(g), cn = Math.cos(n), sn = Math.sin(n);
   return [g, n, Math.atan2(-(r[0] * sg * sn + r[1] * cn + r[2] * cg * sn), r[0] * cg - r[2] * sg)];
+}
+
+// Drehungen als Quaternion: zum weichen Überblenden zweier Haltungen
+function alsQ(X, Y, Z) {
+  const t = X[0] + Y[1] + Z[2]; let q;
+  if (t > 0) { const s = Math.sqrt(t + 1) * 2; q = [(Y[2] - Z[1]) / s, (Z[0] - X[2]) / s, (X[1] - Y[0]) / s, s / 4]; }
+  else if (X[0] > Y[1] && X[0] > Z[2]) { const s = Math.sqrt(1 + X[0] - Y[1] - Z[2]) * 2; q = [s / 4, (Y[0] + X[1]) / s, (Z[0] + X[2]) / s, (Y[2] - Z[1]) / s]; }
+  else if (Y[1] > Z[2]) { const s = Math.sqrt(1 + Y[1] - X[0] - Z[2]) * 2; q = [(Y[0] + X[1]) / s, s / 4, (Z[1] + Y[2]) / s, (Z[0] - X[2]) / s]; }
+  else { const s = Math.sqrt(1 + Z[2] - X[0] - Y[1]) * 2; q = [(Z[0] + X[2]) / s, (Z[1] + Y[2]) / s, s / 4, (X[1] - Y[0]) / s]; }
+  return q;
+}
+const malQ = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const gegenQ = (q) => [-q[0], -q[1], -q[2], q[3]];
+const alsDrehung = (q) => { const s = q[3] < 0 ? -1 : 1, n = Math.hypot(q[0], q[1], q[2]), k = n < 1e-7 ? 2 * s : (2 * Math.atan2(n, q[3] * s) * s) / n; return [q[0] * k, q[1] * k, q[2] * k]; }; // Achse mal Winkel
+const ausDrehung = (v) => { const w = Math.hypot(...v), k = w < 1e-7 ? 0.5 : Math.sin(w / 2) / w; return [v[0] * k, v[1] * k, v[2] * k, Math.cos(w / 2)]; };
+const achsenQ = ([x, y, z, w]) => [[1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)], [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)], [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]];
+
+// Alle Bewegungen laufen durch diese straffe, gut gedämpfte Feder. Sie kennt das Tempo des Ziels und hinkt deshalb kaum nach,
+// macht aber aus jedem Knick und Sprung zwischen zwei Bewegungen einen weichen Übergang.
+const STRAFF = 17;
+class Weich {
+  constructor() { this.neu(); }
+  neu() { this.L = null; this.gehalten = false; }
+  schritt(dt, L, X, Y, Z) {
+    const roh = alsQ(X, Y, Z);
+    if (!this.L) { Object.assign(this, { L: [...L], q: roh, v: [0, 0, 0], w: [0, 0, 0], rL: L, rq: roh, rv: null, rw: null }); return [L, X, Y, Z]; }
+    if (dt <= 0) return [[...this.L], ...achsenQ(this.q)];
+    let rv = L.map((x, i) => (x - this.rL[i]) / dt), rw = alsDrehung(malQ(roh, gegenQ(this.rq))).map((x) => x / dt);
+    if (!this.rv) { this.v = [...rv]; this.w = [...rw]; this.rv = rv; this.rw = rw; }
+    // Ein echter Sprung ist kein Tempo: für diesen einen Durchgang gilt das alte weiter.
+    const sprung = !this.gehalten && (Math.hypot(...rv.map((x, i) => x - this.rv[i])) > 60 || Math.hypot(...rw.map((x, i) => x - this.rw[i])) > 9);
+    if (sprung) { rv = this.rv; rw = this.rw; } this.gehalten = sprung;
+    const n = Math.ceil(dt / 0.009), h = dt / n;
+    for (let k = 1; k <= n; k++) {
+      const vor = (k / n - 1) * dt, zq = malQ(ausDrehung(rw.map((x) => x * vor)), roh), e = alsDrehung(malQ(zq, gegenQ(this.q)));
+      for (let i = 0; i < 3; i++) {
+        this.v[i] += (STRAFF * STRAFF * (L[i] + rv[i] * vor - this.L[i]) + 2 * STRAFF * (rv[i] - this.v[i])) * h; this.L[i] += this.v[i] * h;
+        this.w[i] += (STRAFF * STRAFF * e[i] + 2 * STRAFF * (rw[i] - this.w[i])) * h;
+      }
+      const q = malQ(ausDrehung(this.w.map((x) => x * h)), this.q), l = Math.hypot(...q); this.q = q.map((x) => x / l);
+    }
+    this.rL = L; this.rq = roh; this.rv = rv; this.rw = rw;
+    return [[...this.L], ...achsenQ(this.q)];
+  }
 }
 
 export class Kamera {
@@ -87,13 +132,16 @@ const KETTE = new Set(['looping', 'rolle', 'kreisel']);
 const REIHE = { flieger: ['looping', 'rolle', 'kobra', 'schraube', 'acht', 'blatt'], papier: ['kreisel', 'looping', 'blatt', 'acht', 'rolle'] };
 export const G = 0.36; // Größe des Papiers vor der Kamera
 const zufall = (w) => (Math.random() - 0.5) * w;
+const RASTER = (name) => (TRICKS[name] < 1.2 ? 1 : TRICKS[name] < 3 ? 2 : 4); // Schläge, auf denen ein Trick ankommen darf
+const RAMPE = 0.34375, rampenZeit = (u) => (u < RAMPE ? Math.log((0.45 + 1.6 * u) / 0.45) / 1.6 : Math.log(1 / 0.45) / 1.6 + u - RAMPE);
 
 export class Flug {
   constructor() {
+    this.musik = null; this.tanz = new Tanz(); this.weich = new Weich(); this.takt = 0; this.platz = 1;
     this.p = [0, 0, 0]; this.v = [0, 0, 0]; this.gier = this.nick = this.roll = this.wg = this.wn = 0; this.auto = null; this.da = 0;
     this.lage = [0, -11, -48]; this.lageV = [0, 0, 0]; this.schub = 0; this.spuren = [[], []]; this.spurT = 0; this.boost = this.boostRest = 0; this.kunst = null; this.bis = 5;
-    this.blick = [0, 0]; this.zeige = [0, 0];                // wohin man schaut, wohin der Cursor den Flieger zieht
-    this.papier = new Papier(); this.ruheT = this.steht = this.weg = 0;
+    this.blick = [0, 0]; this.blickV = [0, 0]; this.zeige = [0, 0];                // wohin man schaut, wohin der Cursor den Flieger zieht
+    this.papier = new Papier(); this.ruheT = this.steht = 0;
     this.figur = this.soll = 'flieger'; this.fertig = 1;       // aktuelle Figur, gewünschte Figur, wie weit gefaltet (0 = flaches Blatt)
     this.lot = 0; this.schleife = 0; this.bogen = 0;          // Schräglage zum Horizont, von Hand geflogene Loopings
     this.heim = 'kranich'; this.wahl = null; this.gastT = 0; this.reihe = []; this.folge = 0; this.kette = 0; this.sx = this.sy = this.sr = 0;
@@ -105,7 +153,7 @@ export class Flug {
 
   start(p) {
     this.p = [...p]; this.v = [0, 0, -70]; this.gier = this.nick = this.roll = this.wg = this.wn = 0; this.auto = null; this.spuren = [[], []];
-    this.da = this.ruheT = 0; this.figur = this.soll = 'flieger'; this.fertig = 1; this.reihe = []; this.kette = 0; this.lot = this.schleife = this.bogen = this.gastT = 0; this.wahl = null; this.schub = 0.35; this.bis = 9; this.kunst = null; this.lage = [0, -11, 40]; this.lageV = [0, 0, 0]; this.blick = [0, 0]; this.neig = [0, 0, 0]; this.neigV = [0, 0, 0];
+    this.weich.neu(); this.da = this.ruheT = 0; this.figur = this.soll = 'flieger'; this.fertig = 1; this.reihe = []; this.kette = 0; this.lot = this.schleife = this.bogen = this.gastT = 0; this.wahl = null; this.schub = 0.35; this.bis = 9; this.kunst = null; this.lage = [0, -11, 40]; this.lageV = [0, 0, 0]; this.blick = [0, 0]; this.blickV = [0, 0]; this.neig = [0, 0, 0]; this.neigV = [0, 0, 0];
   }
 
   get lebendig() { return this.figur !== 'flieger'; }
@@ -117,12 +165,20 @@ export class Flug {
     const k = this.kunst;
     if (k) {
       if (selbst) return false;
-      if (k.name === name && KETTE.has(name) && !this.reihe.length) { k.n++; this.kette++; return true; }
+      if (k.name === name && KETTE.has(name) && !this.reihe.length) { k.n++; k.ziel = null; this.kette++; return true; }
       if (this.reihe.length < 40) this.reihe.push([name, seite]); return true;
     }
     let g = null; if (name === 'runde') { g = this.karteVor?.(); if (!g) return false; }
-    this.kunst = { name, seite: seite ?? (Math.random() < 0.5 ? -1 : 1), g, t: 0, n: 1 }; this.kette++; this.beiTrick?.(name); return true;
+    this.kunst = { name, seite: seite ?? (Math.random() < 0.5 ? -1 : 1), g, t: 0, n: 1, tempo: 1, ziel: null, rampe: 0.45 }; this.kette++; this.beiTrick?.(name); return true;
   }
+  // Zur Musik kommen Tricks genau auf einem Schlag an: etwas schneller oder langsamer, aber ohne Ruck.
+  imTakt(dt, rest) {
+    const k = this.kunst, m = this.musik; if (!m?.k) return 1;
+    if (k.ziel === null) { const r = RASTER(k.name); k.ziel = Math.round((m.b + rest) / r) * r; while (k.ziel - m.b < rest * 0.74) k.ziel += r; }
+    if (rest > 0.15) k.tempo += (Math.max(0.6, Math.min(1.4, rest / Math.max(0.05, k.ziel - m.b))) - k.tempo) * (1 - Math.exp(-dt * 7));
+    return mische(1, k.tempo, Math.min(1, m.k * 3));
+  }
+
   // Weiter in der Kette, sonst ist die Vorstellung vorbei.
   trickEnde() { this.kunst = null; const r = this.reihe.shift(); if (!r || !this.trick(...r)) { this.beiKette?.(this.kette); this.kette = 0; } }
 
@@ -140,6 +196,8 @@ export class Flug {
   laune(dt) {
     if (this.kunst || this.da < 1) return;
     this.bis -= dt; if (this.bis > 0) return;
+    // Zur Musik geht es erst los, wenn der Trick mit der nächsten Eins endet.
+    const m = this.musik, eins = m?.k > 0.3; if (eins) { const q = ((m.b % 4) + 4) % 4; if (q < 1.9 || q > 2.1) return; if (this.tanz.voll) { this.bis = 2; return; } }
     if (this.ruheT > 1) { this.bis = 12 + Math.random() * 14; this.trick(Math.random() < 0.6 ? 'runde' : 'kreisel', undefined, true); return; }
     if (this.auto ? this.auto.steht || this.auto.t > 0.4 || this.auto.dauer < 3 : this.tempo() < 130) return;
     this.bis = 6 + Math.random() * 8;
@@ -179,6 +237,7 @@ export class Flug {
     const nach = this.zielPunkt(a), weg = Math.hypot(...nach.map((v, i) => v - this.p[i]));
     a.t = 0; a.dauer = this.gemach ? Math.min(10, Math.max(3.4, 2.4 + weg / 800)) : Math.min(6, Math.max(1.5, 1.2 + weg / 1500)); a.von = [...this.p];
     const m = this.tempo(), g = Math.min(1, (weg * 0.8) / (m * a.dauer || 1)); a.v0 = this.v.map((v) => v * g * a.dauer);
+    if (this.musik?.k > 0.3) { const b = this.musik.b; let z = Math.round((b + a.dauer) / 2) * 2; while (z - b < Math.max(1.5, a.dauer * 0.8)) z += 2; const f = (z - b) / a.dauer; a.dauer = z - b; a.v0 = a.v0.map((v) => v * f); } // Ankunft auf dem Schlag
     this.auto = a;
   }
 
@@ -229,8 +288,8 @@ export class Flug {
       const d = Math.hypot(p[0] / 10800, p[1] / 10800, p[2] / 9000); // Rand des Systems zieht sanft zurück
       if (d > 1) for (let i = 0; i < 3; i++) v[i] -= p[i] * (d - 1) * dt * 0.5;
     }
-    const bf = 1 - Math.exp(-dt * 4), bm = this.auto ? 0.05 : 1; // vor einem Gedicht bleibt der Blick fast ruhig
-    for (let i = 0; i < 2; i++) this.blick[i] += (ein.blick[i] * bm - this.blick[i]) * bf;
+    const bf = 1 - Math.exp(-dt * 8.5), bm = this.auto ? 0.05 : 1; // vor einem Gedicht bleibt der Blick fast ruhig
+    for (let i = 0; i < 2; i++) { this.blickV[i] += (ein.blick[i] * bm - this.blickV[i]) * bf; this.blick[i] += (this.blickV[i] - this.blick[i]) * bf; } // zweistufig: läuft weich an und aus
     const zr = ruhig ? 0 : Math.max(-0.42, Math.min(0.42, -this.wg * 0.3));
     this.roll += (zr - this.roll) * (1 - Math.exp(-dt * 2));
     const tempo = this.tempo(), still = this.auto?.steht ? 0.12 : 1;
@@ -238,8 +297,9 @@ export class Flug {
     k.fov += (fov - k.fov) * (1 - Math.exp(-dt * 3));
     // Leises Schweben
     const s = ruhig ? 0 : still;
-    k.e = [p[0], p[1] + Math.sin(zeit * 0.55) * 7 * s, p[2]];
-    let kg = this.blick[0] + Math.sin(zeit * 0.31) * 0.008 * s, kn = this.blick[1] + Math.sin(zeit * 0.43 + 1) * 0.007 * s, kr = this.roll + Math.sin(zeit * 0.27) * 0.022 * s;
+    const mk = this.musik?.k || 0, mb = ((this.musik?.b || 0) * Math.PI) / 4; // mit Musik wiegt sich auch der Blick in Zwei-Takt-Bögen
+    k.e = [p[0], p[1] + mische(Math.sin(zeit * 0.55), Math.sin(mb), mk) * 7 * s, p[2]];
+    let kg = this.blick[0] + mische(Math.sin(zeit * 0.31), Math.cos(mb), mk) * 0.008 * s, kn = this.blick[1] + mische(Math.sin(zeit * 0.43 + 1), Math.sin(mb * 2), mk) * 0.007 * s, kr = this.roll + mische(Math.sin(zeit * 0.27), Math.sin(mb), mk) * 0.022 * s;
     // Die Kamera macht Kunststücke nur angedeutet mit, sonst wird einem schwindelig.
     if (!ruhig) {
       const t = this.kunst, w = t ? glatt(0, 0.5, t.t) * glatt(0, 0.5, t.n - t.t) : 0;
@@ -254,15 +314,17 @@ export class Flug {
   kunststueck(dt, hochkant) {
     const k = this.kunst; if (!k || k.name === 'runde') return [0, 0, 0, 0, 0, 0];
     const rampe = Math.min(1, 0.45 + 1.6 * k.t, 0.45 + 1.6 * Math.max(0, k.n - k.t)); // sanft hinein und heraus, dazwischen volles Tempo
-    k.t += (dt / TRICKS[k.name]) * rampe * 1.18; const ende = k.t >= k.n; if (ende) k.t = k.n;
+    const jeSchlag = TRICKS[k.name] / 1.18, rest = (k.t < RAMPE ? rampenZeit(RAMPE) - rampenZeit(k.t) + rampenZeit(k.n - RAMPE) : rampenZeit(Math.max(0, k.n - k.t))) * jeSchlag;
+    k.rampe += (rampe - k.rampe) * (1 - Math.exp(-dt * 14)); // auch beim Verketten kein Ruck
+    k.t += (dt / jeSchlag) * k.rampe * this.imTakt(dt, rest); const ende = k.t >= k.n; if (ende) k.t = k.n;
     const t = k.t, s = k.seite, w = t * 2 * Math.PI, e = glatt(0, 0.16, t) * glatt(1, 0.84, t); if (ende) this.trickEnde();
     switch (k.name) {
       case 'looping': { const r = hochkant ? 11.5 : 10; return [0, r * (1 - Math.cos(w)), -r * Math.sin(w), w, 0, 0]; }
-      case 'rolle': return [s * 6.5 * Math.sin(w), 3.4 * (1 - Math.cos(w)), -4 * Math.abs(Math.sin(w / 2)), 0, -s * w, 0];
+      case 'rolle': return [s * 6.5 * Math.sin(w), 3.4 * (1 - Math.cos(w)), -4 * Math.abs(Math.sin(w / 2)), 0, s * w, 0]; // rollt in die Richtung, in die er ausweicht
       case 'kreisel': return [0, 2.4 * (1 - Math.cos(w)), 0, 0.12 * Math.sin(w), 0.22 * Math.sin(w), s * w];
       // Kobra: Nase hoch, fast stehen bleiben, dann nach vorn wegkippen
       case 'kobra': { const h = glatt(0, 0.35, t) * glatt(0.85, 0.5, t), v = Math.sin(Math.PI * glatt(0.55, 1, t)); return [0, 7 * h, 13 * h - 9 * v, 1.75 * h - 0.45 * v, 0.1 * Math.sin(w * 4) * h, 0]; }
-      case 'acht': return [s * (hochkant ? 9 : 17) * Math.sin(w) * e, 6 * Math.sin(w * 2) * e + 3 * e, -5 * (1 - Math.cos(w * 2)) * 0.5, 0.35 * Math.cos(w * 2) * e, -s * 0.85 * Math.cos(w) * e, -s * 0.7 * Math.cos(w) * e];
+      case 'acht': return [s * (hochkant ? 9 : 17) * Math.sin(w) * e, 6 * Math.sin(w * 2) * e + 3 * e, -5 * (1 - Math.cos(w * 2)) * 0.5, 0.35 * Math.cos(w * 2) * e, s * 0.85 * Math.cos(w) * e, -s * 0.7 * Math.cos(w) * e];
       // Blatt: fällt schaukelnd wie Laub und fängt sich wieder
       case 'blatt': { const f = glatt(0, 0.62, t) * glatt(1, 0.72, t), q = Math.sin(t * 19); return [s * 6 * q * e, 9 * glatt(0, 0.15, t) * glatt(0.7, 0.2, t) - 9 * f + 1.6 * Math.abs(q) * e, 0, 0.3 * Math.cos(t * 19) * e, s * 0.85 * q * e, 0]; }
       default: { const m = Math.sin(w / 2); return [s * 3.6 * Math.sin(w * 2) * m, 3.6 * (1 - Math.cos(w * 2)) * m, -20 * m, 0, -s * w * 3, 0]; }
@@ -271,15 +333,16 @@ export class Flug {
 
   // Bahn um eine Karte: rechts los, hinten vorbei, vorn unter dem Text wieder herum. Gerechnet vor der Kamera.
   runde(dt, k, ort) {
-    const t = this.kunst; t.t = Math.min(1, t.t + dt / TRICKS.runde);
-    const d = [t.g.X, t.g.Y, t.g.Z].map((v, i) => (t.g.P?.[i] ?? v) - k.e[i]), dot = (a) => a[0] * d[0] + a[1] * d[1] + a[2] * d[2], tief = dot(k.f);
-    if (tief < 60 || this.schub > 0.3 || (this.auto && !this.auto.steht)) { this.lage = [...ort]; this.trickEnde(); return null; }
+    const t = this.kunst; t.t = Math.min(1, t.t + (dt / TRICKS.runde) * this.imTakt(dt, (1 - t.t) * TRICKS.runde));
+    const d = [t.g.X, t.g.Y, t.g.Z].map((v, i) => (t.g.P?.[i] ?? v) - k.e[i]), dot = (a) => a[0] * d[0] + a[1] * d[1] + a[2] * d[2], fern = dot(k.f), tief = Math.max(90, fern);
+    // Wer mittendrin losfliegt, holt ihn in weichem Bogen zurück.
+    if (t.ab || fern < 90 || this.schub > 0.3 || (this.auto && !this.auto.steht)) { t.ab = (t.ab || 0) + dt / 0.7; if (t.ab >= 1) { this.trickEnde(); return null; } }
     const s = 48 / tief, cx = dot(k.r) * s, cy = dot(k.u) * s, hw = t.g.s.w * 0.625 * s, hh = t.g.s.h * 0.625 * s;
     const H = 48 * Math.tan(k.fov / 2), B = (H * k.B) / k.H, A = Math.min(hw + 6, Math.max(6, B + 2 - Math.abs(cx)));
     const unten = Math.max(cy - hh - 3, -H + 4.5), oben = Math.max(unten + 4, Math.min(cy + hh * 0.7, H - 7)), my = (unten + oben) / 2, ry = (oben - unten) / 2;
     const punkt = (w) => { const z = -48 - Math.sin(w) * (w < Math.PI ? 17 : 13), q = -z / 48; return [(cx + A * Math.cos(w)) * q, (my + ry * Math.sin(w)) * q, z]; };
     const w = mische(t.t, glatt(0, 1, t.t), 0.35) * 2 * Math.PI, a = punkt(w), b = punkt(w + 0.02), v = b.map((x, i) => x - a[i]);
-    const e = glatt(0, 0.14, t.t) * glatt(1, 0.86, t.t);
+    const e = glatt(0, 0.14, t.t) * glatt(1, 0.86, t.t) * (1 - glatt(0, 1, t.ab || 0));
     if (t.t >= 1) this.trickEnde();
     return { ort: ort.map((x, i) => mische(x, a[i], e)), e, um: w > Math.PI ? 2 * Math.PI : 0, gier: w + winkel(Math.atan2(-v[0], -v[2]) - w), nick: Math.atan2(v[1], Math.hypot(v[0], v[2])), hinten: w < Math.PI };
   }
@@ -301,23 +364,27 @@ export class Flug {
     const art = ART[this.figur], form = glatt(0.15, 1, this.fertig), blatt = 1 - glatt(0, 0.75, this.fertig), kranich = this.lebendig ? 1 : 0, frei = 1 - Math.min(1, this.schub * 2.2);
     this.steht += (Math.max(kranich * form, this.ruheT > 0.3 ? 0.8 : 0) - this.steht) * (1 - Math.exp(-dt * 5));
 
+    // Mit Musik tanzt er: Zufall und eigenes Wippen treten zurück, die Choreografie übernimmt.
+    const m = this.musik, mk = (m?.k || 0) * s, ohne = 1 - mk, tz = this.tanz;
+    const platz = (fall !== null ? 0 : this.kunst ? 0.25 : mische(mische(1, 0.55, Math.min(1, Math.abs(this.schub) * 1.6 + this.boost)), 0.34, lesen)) * d;
+    this.platz += (platz - this.platz) * (1 - Math.exp(-dt * 2.5)); if (m) tz.schritt(dt, m, this.platz * s, hochkant ? 0.5 : Math.min(1.35, k.B / k.H), !this.kunst && fall === null && this.boost < 0.2);
     // Böen stoßen den Flieger an, danach schwingt er nach.
-    const unruhe = s * (1 - this.steht) * (1 - lesen) * (0.35 + 0.65 * fahrt);
+    const unruhe = ohne * s * (1 - this.steht) * (1 - lesen) * (0.35 + 0.65 * fahrt);
     this.boe -= dt; if (this.boe <= 0) {
-      this.boe = 0.9 + Math.random() * 2.4; const m = unruhe * (0.5 + Math.random());
-      this.neigV[0] += zufall(2.6) * m; this.neigV[1] += zufall(2.2) * m; this.neigV[2] += zufall(6) * m; this.lageV[0] += zufall(24) * m; this.lageV[1] += zufall(17) * m;
+      this.boe = 0.9 + Math.random() * 2.4; const w = unruhe * (0.5 + Math.random());
+      this.neigV[0] += zufall(2.6) * w; this.neigV[1] += zufall(2.2) * w; this.neigV[2] += zufall(6) * w; this.lageV[0] += zufall(24) * w; this.lageV[1] += zufall(17) * w;
     }
     const zz = ein.halten && ein.maus ? ein.zeige : [0, 0]; for (let i = 0; i < 2; i++) this.zeige[i] += (zz[i] - this.zeige[i]) * (1 - Math.exp(-dt * 4));
     const [zx, zy] = this.zeige, seit = Math.min(1.5, k.B / k.H);
     const zn = 0.13 * (1 - this.steht) + Math.max(-1, Math.min(1, this.wn)) * 0.5 + zy * 0.3 - this.boost * 0.07 + (Math.sin(zeit * 1.1) * 0.06 + Math.sin(zeit * 2.7 + 1) * 0.035) * unruhe;
     const zg = this.wg * 0.5 - zx * 0.4 + (Math.sin(zeit * 0.7) * 0.1 + Math.sin(zeit * 1.9) * 0.04) * unruhe;
-    const zr = -this.wg * 1.05 + zx * 0.35 + (Math.sin(zeit * 0.9) * 0.16 + Math.sin(zeit * 2.3 + 2) * 0.08) * unruhe + Math.sin(zeit * 0.8) * 0.06 * this.steht * s;
+    const zr = -this.wg * 1.05 + zx * 0.35 +  (Math.sin(zeit * 0.9) * 0.16 + Math.sin(zeit * 2.3 + 2) * 0.08) * unruhe + Math.sin(zeit * 0.8) * 0.06 * this.steht * s * ohne;
     [zn, zg, zr].forEach((z, i) => { this.neigV[i] += ((z - this.neig[i]) * 30 - this.neigV[i] * (ruhig ? 11 : 4.4)) * dt; this.neig[i] += this.neigV[i] * dt; });
     // Beim Lesen wartet er neben der Karte, so weit rechts, wie sie breit ist.
     const rand = 48 * Math.tan(k.weit / 2) * (k.B / k.H), neben = hochkant ? 7 : Math.min(rand - 6, Math.max(14, this.auto?.g ? (this.auto.g.s.w * 0.625 * 48) / this.auto.abst + 7 : 20));
     const ziel = [
       this.wg * -11 + zx * 15 * seit + Math.sin(zeit * 0.8) * 1.6 * unruhe + lesen * neben,
-      (hochkant ? -14 : -11) + Math.max(-1, Math.min(1, this.wn)) * 8 + zy * 9 + Math.sin(zeit * 1.15) * 1.2 * unruhe + Math.sin(zeit * 1.9 - 0.9) * 0.7 * this.steht * s - lesen * (hochkant ? 10 : 7),
+      (hochkant ? -14 : -11) + Math.max(-1, Math.min(1, this.wn)) * 8 + zy * 9 + Math.sin(zeit * 1.15) * 1.2 * unruhe + Math.sin(zeit * 1.9 - 0.9) * 0.7 * this.steht * s * ohne - lesen * (hochkant ? 10 : 7),
       -48 - this.schub * 11 - this.boost * 6 + this.steht * 3 + (1 - d) * 75];
     for (let i = 0; i < 3; i++) {
       if (this.da < 1) { this.lage[i] += (ziel[i] - this.lage[i]) * (1 - Math.exp(-dt * 6)); this.lageV[i] = 0; }
@@ -325,31 +392,35 @@ export class Flug {
     }
 
     const [wegX, wegY, wegZ, mehrN, mehrR, mehrG] = this.kunststueck(dt, hochkant), sturz = fall === null ? 0 : Math.sin(Math.PI * glatt(0.1, 1, fall));
-    const pendel = kranich * form * s * (art.nick > 1.2 ? Math.sin(zeit * 0.9) * 0.38 : Math.sin(zeit * 0.5) * 0.16);
-    let n = this.neig[0] + mehrN + mische(art.nick, 0.85, blatt) - sturz * 0.5, g = this.neig[1] + art.gier * form + pendel + mehrG;
-    let r = this.neig[2] + mehrR + sturz * Math.sin(fall * 9) * 0.5 + (this.figur === 'drachen' ? Math.sin(zeit * 1.7) * 0.16 * form * s : 0);
+    const pendel = kranich * form * s * ohne * (art.nick > 1.2 ? Math.sin(zeit * 0.9) * 0.38 : Math.sin(zeit * 0.5) * 0.16);
+    let n = this.neig[0] + mehrN + tz.n + mische(art.nick, 0.85, blatt) - sturz * 0.5, g = this.neig[1] + art.gier * form + pendel + mehrG + tz.g;
+    let r = this.neig[2] + mehrR + tz.r + sturz * Math.sin(fall * 9) * 0.5 + (this.figur === 'drachen' ? Math.sin(zeit * 1.7) * 0.16 * form * s * ohne : 0);
     // Beim Umschauen bleibt er im Raum stehen, statt am Blick zu kleben.
     let gy = -this.blick[0] * frei, ny = -this.blick[1] * frei * 0.6;
     const drehen = (v) => {
       const x = v[0] * Math.cos(gy) + v[2] * Math.sin(gy), z = -v[0] * Math.sin(gy) + v[2] * Math.cos(gy);
       return [x, v[1] * Math.cos(ny) - z * Math.sin(ny), v[1] * Math.sin(ny) + z * Math.cos(ny)];
     };
-    let L = drehen([this.lage[0] + wegX, this.lage[1] + wegY, this.lage[2] + wegZ]); this.hinten = lesen > 0.5;
+    let L = drehen([this.lage[0] + wegX + tz.x, this.lage[1] + wegY + tz.y, this.lage[2] + wegZ + tz.z]); this.hinten = lesen > 0.5;
     if (this.kunst?.name === 'runde') {
       const q = this.runde(dt, k, L);
       if (q) { L = q.ort; this.hinten = q.hinten; g = mische(g + q.um, q.gier, q.e); n = mische(n, q.nick, q.e); r = mische(r, -0.75, q.e); gy *= 1 - q.e; ny *= 1 - q.e; }
     }
     const cg = Math.cos(g), sg = Math.sin(g), cn = Math.cos(n), sn = Math.sin(n), cr = Math.cos(r), sr = Math.sin(r);
     const R = [cg, 0, -sg], U = [sg * sn, cn, cg * sn], Z = drehen([sg * cn, -sn, cg * cn]);
-    const X = drehen(R.map((v, i) => v * cr - U[i] * sr)), Y = drehen(U.map((v, i) => v * cr + R[i] * sr));
+    let X = drehen(R.map((v, i) => v * cr - U[i] * sr)), Y = drehen(U.map((v, i) => v * cr + R[i] * sr)), Q = Z;
+    [L, X, Y, Q] = this.weich.schritt(dt, L, X, Y, Z);
     // Im Sturz ist der Blickwinkel noch eng: weiter weg rücken, damit er gleich groß bleibt.
     const q = Math.max(1, Math.tan(k.weit / 2) / Math.tan(k.fov / 2));
-    this.matrix = new Float32Array([...X.map((v) => v * G), 0, ...Y.map((v) => v * G), 0, ...Z.map((v) => v * G), 0, L[0], L[1], L[2] * q, 1]);
-    const last = this.boost * 0.16 - this.wn * 0.17 + Math.sin(zeit * 13) * 0.04 * unruhe * fahrt, schief = Math.max(-0.22, Math.min(0.22, this.neigV[2] * 0.05));
+    this.matrix = new Float32Array([...X.map((v) => v * G), 0, ...Y.map((v) => v * G), 0, ...Q.map((v) => v * G), 0, L[0], L[1], L[2] * q, 1]);
+    const biegen = mk * (0.16 * m.schlag + 0.05 * Math.sin(Math.PI * m.b)), last = this.boost * 0.16 - this.wn * 0.17 + Math.sin(zeit * 13) * 0.04 * unruhe * fahrt, schief = Math.max(-0.22, Math.min(0.22, this.neigV[2] * 0.05));
     // Jede Figur fliegt auf ihre Art: Kranich, Möwe und Rochen schlagen, der Drachen zittert im Wind. Unterwegs schneller.
-    const takt = zeit * (this.figur === 'moewe' ? 2.6 : 2) + (this.weg += dt * Math.min(1, tempo / 500) * 7), schlag = Math.sin(takt) * s, nach = Math.sin(takt - 1.1) * s, puls = mische(1, art.gross, form);
+    // Zur Musik fällt der Flügelschlag auf den Schlag: ein Abschlag je Takthälfte, im schnellen Flug doppelt so oft.
+    const eigen = (this.figur === 'moewe' ? 2.6 : 2) + Math.min(1, tempo / 500) * 7; let w = eigen;
+    if (mk) { const mal2 = tempo > 260 ? 2 : 1, soll = Math.PI * mal2 * m.b, ab = winkel(soll - this.takt); w = mische(eigen, Math.PI * mal2 + Math.max(-3, Math.min(3, ab * 2.5)), mk); }
+    const takt = (this.takt += dt * w), schlag = Math.sin(takt) * s, nach = Math.sin(takt - 1.1) * s, puls = mische(1, art.gross, form);
     if (puls !== 1) for (let i = 0; i < 11; i++) if (i % 4 !== 3) this.matrix[i] *= puls;
-    this.papier.formen(this.figur, this.fertig, art.schlag ? { wR: art.schlag * 1.5 * nach, wL: art.schlag * 1.5 * nach, schlag: art.schlag * schlag, fR: art.schlag * schlag, fL: art.schlag * schlag } : { fR: last - schief, fL: last + schief });
+    this.papier.formen(this.figur, this.fertig, art.schlag ? { wR: art.schlag * 1.5 * nach, wL: art.schlag * 1.5 * nach, schlag: art.schlag * schlag, fR: art.schlag * schlag, fL: art.schlag * schlag } : { fR: last - schief + biegen, fL: last + schief + biegen });
     // Ort auf dem Bildschirm, für Mauszeiger und Berührung
     this.sx = k.B / 2 + (L[0] / -L[2]) * (k.H / 2 / Math.tan(k.weit / 2)); this.sy = k.H / 2 - (L[1] / -L[2]) * (k.H / 2 / Math.tan(k.weit / 2)); this.sr = ((RADIUS * G * 0.75) / -L[2]) * (k.H / 2 / Math.tan(k.weit / 2));
 
@@ -357,7 +428,7 @@ export class Flug {
     if (q > 1.12) { this.spuren = [[], []]; return; }
     this.spurT += dt; const neu = this.spurT > 0.028; if (neu) this.spurT = 0;
     this.papier.spitzen.forEach((t, i) => {
-      const o = X.map((v, j) => (v * t[0] + Y[j] * t[1] + Z[j] * t[2]) * G + L[j]);
+      const o = X.map((v, j) => (v * t[0] + Y[j] * t[1] + Q[j] * t[2]) * G + L[j]);
       const w = k.e.map((v, j) => v + k.r[j] * o[0] + k.u[j] * o[1] - k.f[j] * o[2]);
       if (!neu && this.spuren[i].length) this.spuren[i].pop(); this.spuren[i].push(w); if (this.spuren[i].length > SPUR) this.spuren[i].shift();
     });

@@ -77,13 +77,16 @@ body:not([data-modus=karte]) #fallen { opacity: 0; visibility: hidden; transform
 @media (max-width: 720px) {
   #fallen { bottom: calc(var(--unten) + 62px); }
 }
+@media (max-width: 480px) { .oben { gap: 6px; } .suche input { padding: 0 14px; min-width: 0; } #uebersicht { flex: none; padding: 0 13px; } }
 
 .nur-vorlesen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
-#ton { display: none; flex: none; width: 44px; height: 44px; }
-body:is([data-modus=flug], [data-modus=fall]) #ton { display: grid; place-items: center; }
-#ton svg { width: 22px; fill: #fff; } #ton :is(.an, .aus) { fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; }
-#ton[aria-pressed=true] .aus, #ton[aria-pressed=false] .an { display: none; }
+#ton, #musik { display: none; flex: none; width: 44px; height: 44px; }
+body:is([data-modus=flug], [data-modus=fall]) :is(#ton, #musik) { display: grid; place-items: center; }
+#ton svg, #musik svg { width: 22px; fill: #fff; } :is(#ton, #musik) :is(.an, .aus, .note) { fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; }
+:is(#ton, #musik)[aria-pressed=true] .aus, #ton[aria-pressed=false] .an { display: none; }
+#musik[aria-pressed=false] :is(.note, ellipse) { opacity: .5; }
+.liste .quelle { padding: 10px 12px 6px; font-size: 12px; color: rgba(255, 255, 255, .72); } .quelle a { color: #fff; }
 
 #cockpit { position: fixed; z-index: 5; right: max(16px, env(safe-area-inset-right)); bottom: calc(var(--unten) + 4px); display: flex; align-items: end; gap: 10px; opacity: 0; visibility: hidden; transform: translateY(30px); transition: opacity .4s, transform .4s, visibility .4s; }
 body[data-modus=flug] #cockpit { opacity: 1; visibility: visible; transform: none; }

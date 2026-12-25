@@ -4,6 +4,7 @@ import { schriftenLaden } from './karten.js';
 import { Welt, regionen, gedichte, reihen, MASS, glatt, mische } from './welt.js';
 import { Kamera, Flug, Fall, einstieg, band, SPUR, G } from './flug.js';
 import { Klang } from './klang.js';
+import { Musik } from './musik.js';
 import { RADIUS } from './papier.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,7 +15,8 @@ const ruheFrage = matchMedia('(prefers-reduced-motion: reduce)');
 
 const leinwand = $('bild');
 let bild, welt;
-const kam = new Kamera(), flug = new Flug(), klang = new Klang();
+const kam = new Kamera(), flug = new Flug(), klang = new Klang(), musik = new Musik('./musik/the-spaces-between.m4a');
+flug.musik = musik;
 let modus = 'karte';                       // karte | fall | flug | steigen
 let tiefe = 0, zeit = 0, fall = null, lesen = 0, offen = null;
 const karte = { x: 0, y: 0, s: 0.06, vx: 0, vy: 0, fahrt: null };
@@ -93,15 +95,15 @@ function hineinfallen() {
   zuklappen(); karte.fahrt = null; karte.vx = karte.vy = 0;
   const r = karte.s < passend() * 1.3 ? regionen[0] : naechste(karte.x, karte.y);
   const p = einstieg(r); welt.region = r;
-  klang.wecken(); if (!ruheFrage.matches) setTimeout(() => klang.sturz(4.4), 120);
+  klang.wecken(); musik.start(true); if (!ruheFrage.matches) setTimeout(() => klang.sturz(4.4), 120);
   flug.start(p); ein.blick = [0, 0]; maus.da = false;
-  fall = new Fall(karte, { p, gier: 0, nick: 0 }, false, ruheFrage.matches ? 0.01 : 5);
+  fall = new Fall(karte, { p, gier: 0, nick: 0 }, false, ruheFrage.matches ? 0.01 : musik.an ? 5.37 : 5); // mit Musik endet der Sturz auf der Eins des zweiten Takts
   if (ruheFrage.matches) ueberblenden(() => setzeModus('fall')); else setzeModus('fall');
 }
 function auftauchen() {
   if (modus === 'karte') { zuklappen(); fahren(0, mitteY(), passend(), 700); return; }
   if (modus !== 'flug') return;
-  zuklappen(); flug.abbrechen(); welt.fokus = null;
+  zuklappen(); flug.abbrechen(); welt.fokus = null; musik.stopp();
   Object.assign(karte, { x: 0, y: mitteY(), s: passend(), vx: 0, vy: 0 });
   fall = new Fall(karte, { p: [...kam.e], gier: kam.gier, nick: kam.nick, roll: kam.roll }, true, ruheFrage.matches ? 0.01 : 3.4);
   if (ruheFrage.matches) ueberblenden(() => setzeModus('steigen')); else setzeModus('steigen');
@@ -288,6 +290,7 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
   if (offen) { if (e.key === 'ArrowLeft') blaettern(-1); else if (e.key === 'ArrowRight') blaettern(1); return; }
   const t = e.key.toLowerCase();
+  if ((modus === 'flug' || modus === 'fall') && !e.repeat && t === 'm') { musikSchalten(); return; }
   if (modus === 'flug' && !e.repeat && t === 'f') { regung(); flug.falten(); return; }
   if (modus === 'flug' && !e.repeat && (t === 'l' || t === 'r' || t === 't')) { regung(); trickTaste = t; if (t === 't') trickMachen(); else flug.trick(t === 'l' ? 'looping' : 'rolle', tasten.has('a') || tasten.has('arrowleft') ? -1 : undefined); return; }
   if (modus === 'flug' && welt.fokus && t.startsWith('arrow')) {
@@ -378,6 +381,12 @@ function ketteZeigen() {
   const e = $('kette'), n = Math.max(flug.kette, flug.schleife); if (n > 1 || flug.schleife) { e.textContent = '×' + n; e.classList.add('da'); clearTimeout(ketteT); ketteT = setTimeout(() => e.classList.remove('da'), 1100); }
   if (e.classList.contains('da')) e.style.transform = `translate(${Math.min(kam.B - 60, flug.sx + flug.sr)}px, ${flug.sy - flug.sr}px)`;
 }
+function musikZeigen() { const t = $('musik'); t.setAttribute('aria-pressed', String(musik.an)); t.title = musik.an ? 'Music on (M)' : 'Music off (M)'; }
+function musikSchalten() {
+  musik.schalten(!musik.an); musikZeigen(); if (modus !== 'flug') return;
+  const h = $('hinweis'); clearTimeout(hinweisT); h.textContent = musik.an ? '“The Spaces Between” by Scott Buckley' : 'Music off'; h.classList.add('da'); hinweisT = setTimeout(() => h.classList.remove('da'), 4000);
+}
+$('musik').onclick = musikSchalten; musikZeigen();
 flug.beiFalten = () => klang.falten();
 flug.beiTrick = (n) => klang.trick(n);
 flug.beiBoost = () => { klang.boost(); if (grob && !ruheFrage.matches) try { navigator.vibrate?.(18); } catch { /* egal */ } };
@@ -437,6 +446,7 @@ feld.addEventListener('input', () => {
 feld.addEventListener('keydown', (e) => { if (e.key === 'Enter') liste.querySelector('button')?.click(); if (e.key === 'ArrowDown') { e.preventDefault(); liste.querySelector('button')?.focus(); } });
 $('region').onclick = () => { const l = $('regionen'); l.hidden = !l.hidden; $('region').setAttribute('aria-expanded', String(!l.hidden)); };
 $('regionen').append(...regionen.map((r) => knopfzeile(r, r.name, String(r.count), () => { $('regionen').hidden = true; $('region').setAttribute('aria-expanded', 'false'); zurRegion(r); })));
+{ const q = document.createElement('li'); q.className = 'quelle'; q.innerHTML = 'Music: <a href="https://www.scottbuckley.com.au/library/the-spaces-between/" target="_blank" rel="noopener">The Spaces Between</a> by Scott Buckley, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, shortened'; $('regionen').append(q); }
 $('uebersicht').onclick = auftauchen; $('fallen').onclick = hineinfallen;
 
 // Was gern fliegt, je nach Region
@@ -452,12 +462,13 @@ function wecken() { if (!laeuft && welt) { laeuft = true; letzter = 0; requestAn
 
 function durchgang(jetzt) {
   if (document.hidden || verloren) { laeuft = false; return; }
-  // Beim Lesen auf dem Handy reicht das halbe Tempo, das schont den Akku.
-  if (flug.auto?.steht && grob && modus === 'flug' && !finger.size && lesen > 0.98 && (halb = !halb)) { requestAnimationFrame(durchgang); return; }
+  // Beim Lesen auf dem Handy reicht das halbe Tempo, das schont den Akku. Zur Musik wird getanzt, das soll flüssig bleiben.
+  if (flug.auto?.steht && grob && !musik.k && modus === 'flug' && !finger.size && lesen > 0.98 && (halb = !halb)) { requestAnimationFrame(durchgang); return; }
   const roh = letzter ? jetzt - letzter : 16.7; letzter = jetzt;
   if (!offen && !flug.auto?.steht) takten(roh);
   const dt = Math.min(0.05, roh / 1000), ruhig = ruheFrage.matches; let lebt = modus !== 'karte';
   zeit += modus === 'karte' ? 0 : dt;
+  musik.schritt(dt, ruhig, lesen); if (musik.pegel > 0.01) lebt = true;
   rundreise(dt); if (tastenLesen(dt)) lebt = true;
 
   const amText = modus === 'flug' && welt.fokus && flug.auto?.g && flug.auto.t > 0.7;
@@ -486,9 +497,9 @@ function durchgang(jetzt) {
   const fz = modus === 'flug' || (modus === 'fall' && fall?.t > 0.14); // er stürzt fast den ganzen Weg mit
   if (fz) flug.flieger(dt, kam, zeit, ruhig, lesen, ein, modus === 'fall' ? fall.t : null);
   if (modus === 'fall' && !ruhig && fall.t > 0.58 && !fall.gedreht) fall.gedreht = flug.trick('schraube');
-  for (const g of welt.geklappt.splice(0)) klang.glocke((g.sx / kam.B) * 2 - 1, 0.5 + 0.5 * glatt(2400, 600, g.entf));
+  for (const g of welt.geklappt.splice(0)) klang.karte((g.sx / kam.B) * 2 - 1, 0.5 + 0.5 * glatt(2400, 600, g.entf));
   trickWeiter(); if (modus === 'flug') ketteZeigen(); zeigerZeigen();
-  klang.folgen({ tiefe, tempo: modus === 'flug' ? flug.tempo() : 900 * Math.sin(Math.PI * tiefe), boost: flug.boost, region: welt.region, lesen });
+  klang.folgen({ tiefe, tempo: modus === 'flug' ? flug.tempo() : 900 * Math.sin(Math.PI * tiefe), boost: flug.boost, lesen });
   malen(fz);
   if (lebt) requestAnimationFrame(durchgang); else laeuft = false;
 }
@@ -497,7 +508,7 @@ const abst = (r) => Math.hypot(r.X - kam.e[0] - kam.f[0] * 700, r.Y - kam.e[1] -
 const spurDaten = new Float32Array((SPUR + 2) * 8);
 function spurMalen() {
   const f = (welt.region || regionen[0]).a, rund = flug.kunst?.name === 'runde';
-  const hell = rund ? 0.5 : Math.min(1, 0.55 * Math.min(1, flug.tempo() / 260) + (flug.kunst ? 0.35 : 0) + flug.boost * 0.5) * (1 - lesen);
+  const hell = rund ? 0.5 : Math.min(1, 0.55 * Math.min(1, flug.tempo() / 260) + (flug.kunst ? 0.35 : 0) + flug.boost * 0.5 + musik.k * (0.12 + 0.3 * musik.laut)) * (1 - lesen);
   if (hell > 0.01) for (const s of flug.spuren) bild.spur(spurDaten, band(s, kam, 0.07 + flug.boost * 0.13 + (flug.kunst && !rund ? 0.05 : 0), spurDaten), kam.m, [...f, hell]);
 }
 const fliegerMalen = () => bild.papierSetzen();
@@ -519,7 +530,7 @@ function malen(fz) {
   b.kartenMalen(w.dK, w.nK, kam, w.farben, w.titel);
   const staub = glatt(0.5, 1, tiefe) * (1 - lesen * 0.7);
   if (staub > 0) {
-    const n = w.staubRechnen(kam.e, staub), schnell = modus === 'flug' && !ruheFrage.matches ? glatt(500, 1500, flug.tempo()) : 0;
+    const n = w.staubRechnen(kam.e, staub, ruheFrage.matches), schnell = modus === 'flug' && !ruheFrage.matches ? glatt(500, 1500, flug.tempo()) : 0;
     b.punkte(w.staub, n, kam.m, kam.skala);
     if (schnell > 0) b.spur(w.striche, w.strichRechnen(n, flug.v.map((v) => v * 0.05), schnell), kam.m, [0.8, 0.85, 1, 0.75], true);
   }
@@ -531,7 +542,7 @@ function malen(fz) {
 let verloren = false;
 leinwand.addEventListener('webglcontextlost', (e) => { e.preventDefault(); verloren = true; });
 leinwand.addEventListener('webglcontextrestored', () => { bild.bauen(); welt.hochladen(); bild.groesse(kam.B, kam.H, schaerfe); verloren = false; wecken(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) klang.schlafen(); else { if (modus !== 'karte') klang.wecken(); wecken(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { klang.schlafen(); musik.schlafen(); } else { if (modus !== 'karte') { klang.wecken(); musik.weiter(); } wecken(); } });
 addEventListener('resize', () => messen());
 
 function einfacheListe() {
@@ -548,7 +559,7 @@ try {
   bild = new Bild(leinwand, sparsam);
   await schriftenLaden();
   kam.B = innerWidth; kam.H = innerHeight; karte.s = passend();
-  welt = new Welt(bild, sparsam);
+  welt = new Welt(bild, sparsam); welt.musik = musik;
   messen(); setzeModus('karte'); document.body.classList.add('fertig');
 } catch (fehler) {
   console.warn('Ohne 3D-Grafik: einfache Liste.', fehler);
@@ -556,4 +567,4 @@ try {
 }
 
 // Nur für Messungen in der Konsole
-window.galaxie = { klang, warten: (s) => { stillSeit += s; }, flug, stand: () => ({ falt: flug.lebendig ? flug.fertig : 0, figur: flug.figur, kette: flug.kette, zeiger: zArt, tour: tour && { titel: tour.g.title, t: tour.t, dauer: tour.dauer, steht: !!flug.auto?.steht }, modus, tiefe, schaerfe, stufe: welt?.stufe, karte: { ...karte }, ort: [...kam.e], tempo: flug.tempo(), boost: flug.boost, trick: flug.kunst?.name || null, selbst, ton: klang.k?.state || null, region: welt?.region?.name, offeneKarten: gedichte.filter((g) => g.auf > 0.5).length }) };
+window.galaxie = { klang, musik, warten: (s) => { stillSeit += s; }, flug, stand: () => ({ falt: flug.lebendig ? flug.fertig : 0, figur: flug.figur, kette: flug.kette, zeiger: zArt, tour: tour && { titel: tour.g.title, t: tour.t, dauer: tour.dauer, steht: !!flug.auto?.steht }, modus, tiefe, schaerfe, stufe: welt?.stufe, karte: { ...karte }, ort: [...kam.e], tempo: flug.tempo(), boost: flug.boost, trick: flug.kunst?.name || null, selbst, ton: klang.k?.state || null, region: welt?.region?.name, offeneKarten: gedichte.filter((g) => g.auf > 0.5).length }) };

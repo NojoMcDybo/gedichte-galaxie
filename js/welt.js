@@ -122,6 +122,8 @@ export class Welt {
   rechnen(dt, kam, tiefe, zeit, ruhig) {
     const u = tiefe, { e: E, f: F, r: R, u: U } = kam, skala = kam.skala, halbB = kam.B / 2, halbH = kam.H / 2;
     let lebt = false;
+    // Musik: Akzente laufen als leise Welle vom Flieger nach außen durch Nebel, Karten und Punkte.
+    const M = this.musik, mk = M && !ruhig ? M.k * u : 0, wiege = M ? (M.b * Math.PI) / 2 : 0;
 
     // Hintergrund nimmt langsam die Farben der Region an.
     const rg = this.region || regionen[0], kf = 1 - Math.exp(-dt * 2.2);
@@ -139,7 +141,7 @@ export class Welt {
     let nr = 0;
     for (const p of this.puffs) {
       if (p.t < 40 || (zahl < 1 && (nr++ * 5) % 8 >= 5)) continue;
-      const k = p.frei ? 1 : mische(1 / WEITE, 1, u), g = p.g * k, s = skala / p.t;
+      const k = p.frei ? 1 : mische(1 / WEITE, 1, u), ak = mk ? mk * M.akzent(Math.min(6, p.t / 2400)) : 0, g = p.g * k * (1 + 0.03 * ak + (mk && 0.03 * mk * M.laut)), s = skala / p.t;
       const sx = ((p.x - E[0]) * R[0] + (p.y - E[1]) * R[1] + (p.z - E[2]) * R[2]) * s, sy = ((p.x - E[0]) * U[0] + (p.y - E[1]) * U[1] + (p.z - E[2]) * U[2]) * s;
       const gp = g * s * 1.42 * p.st;
       if (Math.abs(sx) - gp > halbB || Math.abs(sy) - gp > halbH) continue;
@@ -148,11 +150,10 @@ export class Welt {
       const vorn = u * (1 - glatt(700, 1300, p.t)) * (1 - this.lesen * 0.8);
       const w = p.w + (ruhig ? 0 : p.d * zeit * u);
       // Ab und zu leuchtet eine Wolke von innen auf.
-      const licht = p.bl && u > 0 && !ruhig ? 1 + 1.5 * u * Math.max(0, Math.sin(zeit * p.bl + p.w * 9)) ** 18 : 1;
-      const B = licht > 1.01 ? p.B.map((v) => v * licht) : p.B;
-      if (vorn < 0.99) this.dW[0].set([p.x, p.y, p.z, g, w, p.v, a * (1 - vorn), p.st, ...p.A, ...B], fern++ * 14);
+      const licht = (mk ? 1 + mk * 0.22 * M.laut + ak * (0.3 + 0.35 * M.tief) : 1) * (p.bl && u > 0 && !ruhig ? 1 + 1.5 * u * Math.max(0, Math.sin(zeit * p.bl + p.w * 9)) ** 18 : 1), B0 = p.B[0] * licht, B1 = p.B[1] * licht, B2 = p.B[2] * licht;
+      if (vorn < 0.99) this.dW[0].set([p.x, p.y, p.z, g, w, p.v, a * (1 - vorn), p.st, ...p.A, B0, B1, B2], fern++ * 14);
       // Vor den Gedichten bleiben Schwaden dünn, damit man lesen kann.
-      if (vorn > 0.01 && this.stufe > 0) this.dW[1].set([p.x, p.y, p.z, g, w, p.v, a * vorn * 0.55, p.st, ...p.A, ...B], nah++ * 14);
+      if (vorn > 0.01 && this.stufe > 0) this.dW[1].set([p.x, p.y, p.z, g, w, p.v, a * vorn * 0.55, p.st, ...p.A, B0, B1, B2], nah++ * 14);
     }
     this.nW = [fern, nah];
 
@@ -160,7 +161,8 @@ export class Welt {
     const wunsch = [];
     for (const g of gedichte) {
       const o = this.titelOrte[g.i], s = this.saetze[g.i];
-      const wipp = ruhig ? 0 : Math.sin(zeit * 0.5 + g.phase) * 9 * u;
+      const eig = g === this.fokus ? 0.2 : 1, ak = mk ? mk * eig * M.akzent(Math.min(6, g.entf / 2400 || 0)) : 0, wg = mk ? mk * eig * (0.4 + 0.6 * M.laut) * Math.sin(wiege + g.phase * 0.35) : 0;
+      const wipp = ruhig ? 0 : Math.sin(zeit * 0.5 + g.phase) * 9 * u + ak * 7 + wg * 7;
       const P = g.P;
       P[0] = mische(g.x, g.X, u) + g.stoss[0]; P[1] = mische(g.y, g.Y, u) + g.stoss[1] + wipp; P[2] = g.Z * u + g.stoss[2];
       const dx = E[0] - P[0], dy = E[1] - P[1], dz = E[2] - P[2], L = Math.hypot(dx, dy, dz);
@@ -202,13 +204,13 @@ export class Welt {
       const auf = glatt(0, 1, g.auf), lz = mische(Math.min(1.4, Math.max(1, 94 / Math.max(px, 1))), 1, u);
       const zuB = Math.max(o.w + 44, 150), zuH = o.h + 40, vH = (230 * s.h) / s.w;
       g.w = mische(zuB, mische(230, s.w, u), auf); g.h = mische(zuH, mische(Math.min(300, vH), s.h, u), auf);
-      g.o = o; g.s = s; g.lz = lz; g.af = auf;
+      g.o = o; g.s = s; g.lz = lz; g.af = auf; g.ak = ak;
       g.schild = mische(glatt(46, 62, px), glatt(16, 34, px), u);
       g.sicht = drin ? g.schild * mische(1, glatt(70, 260, t), u) * (g === this.fokus ? (u < 0.5 ? 1 - this.lesen : 1)
         // Was zwischen einem und dem Gedicht schwebt, macht Platz.
         : mische(1, 1 - this.lesen * (this.fokus && t < this.fokus.t + 60 ? 1 : 0.6), u)) : 0;
       // Achsen der Karte im Raum
-      const cg = Math.cos(g.gier), sg = Math.sin(g.gier), nk = g.nick + (g.wd || 0) * 0.7, cn = Math.cos(nk), sn = Math.sin(nk), w = g.dreh * mische(1, g === this.fokus ? 0 : 0.8, u) + (g.wd || 0) * 0.55, c = Math.cos(w), si = Math.sin(w);
+      const cg = Math.cos(g.gier), sg = Math.sin(g.gier), nk = g.nick + (g.wd || 0) * 0.7, cn = Math.cos(nk), sn = Math.sin(nk), w = g.dreh * mische(1, g === this.fokus ? 0 : 0.8, u) + (g.wd || 0) * 0.55 + wg * 0.03, c = Math.cos(w), si = Math.sin(w);
       const a0 = cg, a2 = -sg, b0 = -sg * sn, b1 = cn, b2 = -cg * sn;
       g.rx[0] = a0 * c + b0 * si; g.rx[1] = b1 * si; g.rx[2] = a2 * c + b2 * si;
       g.ry[0] = b0 * c - a0 * si; g.ry[1] = b1 * c; g.ry[2] = b2 * c - a2 * si;
@@ -239,13 +241,13 @@ export class Welt {
       const platte = mische(g.af, mische(0.62, g === this.fokus ? 0.9 + this.lesen * 0.1 : 0.9, g.af), u);
       if (g.sicht > 0.01) {
         this.dK.set([P[0], P[1], P[2], g.e, rx[0], rx[1], rx[2], g.sicht, ry[0], ry[1], ry[2], g.auf, g.w, g.h, g.auf > 0 ? g.ebene : -1, platte,
-          s.w * k, (s.h * s.k) / 1024, s.h / s.w, r.i, ...o.uv, o.w * g.lz, o.h * g.lz, g.glanz, g === this.feinG && g.auf > 0 ? 1 : 0], nK++ * 28);
+          s.w * k, (s.h * s.k) / 1024, s.h / s.w, r.i, ...o.uv, o.w * g.lz, o.h * g.lz, Math.min(1, g.glanz + g.ak * 0.3), g === this.feinG && g.auf > 0 ? 1 : 0], nK++ * 28);
       }
       let fernP = mische(1 - g.af, 1 - g.schild, u) * hell;
       // Punkte unter einem Regionsnamen treten zurück, damit er lesbar bleibt.
       if (u < 0.3 && g.schild < 0.5) for (const n of regionen) if (Math.abs(g.sx - n.sx) < n.sw && Math.abs(g.sy - n.sy) < n.sh) fernP *= 0.12;
       if (fernP > 0.02) {
-        const hoch = mische((o.h * g.lz * 0.5 + 9) * g.schild, 0, u) * g.e, gr = mische(mische(Math.min(11, 2 + g.px * 0.8), 13, g.schild), 9, u) + g.glanz * 8;
+        const hoch = mische((o.h * g.lz * 0.5 + 9) * g.schild, 0, u) * g.e, gr = mische(mische(Math.min(11, 2 + g.px * 0.8), 13, g.schild), 9, u) * (1 + 0.45 * g.ak) + g.glanz * 8;
         this.dP.set([P[0] + ry[0] * hoch, P[1] + ry[1] * hoch, P[2] + ry[2] * hoch, gr, ...r.a, fernP], nP++ * 8);
       }
     }
@@ -303,12 +305,14 @@ export class Welt {
     return n * 2;
   }
 
-  staubRechnen(E, staerke) {
-    const K = 1500, d = this.staub, b = this.staub0; let n = 0;
+  staubRechnen(E, staerke, ruhig) {
+    const K = 1500, d = this.staub, b = this.staub0, M = this.musik, mk = M && !ruhig ? M.k : 0; let n = 0;
+    // Zur Musik wiegt sich der Staub mit, und auf jedem Schlag glitzert ein anderer Teil davon.
+    const w = M ? (M.b * Math.PI) / 4 : 0, o = mk ? [Math.sin(w) * 20 * mk, Math.sin(w * 2) * 11 * mk, Math.cos(w) * 20 * mk] : [0, 0, 0], dran = M ? Math.round(M.b) : 0, hell = mk ? 1 + 0.7 * mk * M.hell : 1;
     for (let i = 0; i < this.staubN; i++) {
-      const v = [0, 1, 2].map((j) => { const q = (((b[i * 4 + j] * K - E[j]) % K) + K) % K; return q - K / 2; });
-      const L = Math.hypot(...v), a = glatt(K / 2, K / 4, L) * glatt(10, 60, L) * staerke;
-      if (a > 0.01) d.set([E[0] + v[0], E[1] + v[1], E[2] + v[2], 1.6 + b[i * 4 + 3] * 2.8, 0.85, 0.88, 1, a], n++ * 8);
+      const v = [0, 1, 2].map((j) => { const q = (((b[i * 4 + j] * K - E[j] + o[j]) % K) + K) % K; return q - K / 2; });
+      const L = Math.hypot(...v), a = glatt(K / 2, K / 4, L) * glatt(10, 60, L) * staerke, f = mk && (i + dran) % 5 === 0 ? mk * M.schlag : 0;
+      if (a > 0.01) d.set([E[0] + v[0], E[1] + v[1], E[2] + v[2], (1.6 + b[i * 4 + 3] * 2.8) * (1 + 0.8 * f), 0.85, 0.88, 1, Math.min(1.6, a * hell * (1 + 0.9 * f))], n++ * 8);
     }
     return n;
   }
