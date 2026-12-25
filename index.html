@@ -32,8 +32,19 @@
         <ul id="treffer" class="liste" hidden></ul>
       </div>
       <button id="uebersicht" class="glas">Overview</button>
-      <button id="musik" class="glas" aria-label="Music" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="note" d="M9 17.500V6l9-2v11.500" /><ellipse cx="6.700" cy="17.500" rx="2.700" ry="2.100" /><ellipse cx="15.700" cy="15.500" rx="2.700" ry="2.100" /><path class="aus" d="M4 4l16 16" /></svg></button>
-      <button id="ton" class="glas" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" /><path class="an" d="M15 9.200a4 4 0 0 1 0 5.600M17.600 6.800a7.500 7.500 0 0 1 0 10.400" /><path class="aus" d="m15.500 9.500 5 5m0-5-5 5" /></svg></button>
+      <button id="ton" class="glas" aria-label="Sound settings" title="Sound" aria-expanded="false" aria-controls="mischer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" /><path class="an" d="M15 9.200a4 4 0 0 1 0 5.600M17.600 6.800a7.500 7.500 0 0 1 0 10.400" /><path class="aus" d="M15.500 9.500l5 5m0-5l-5 5" /></svg></button>
+      <div id="mischer" role="group" aria-label="Sound settings" hidden>
+        <div class="regler">
+          <button id="musik" aria-label="Music" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="note" d="M9 17.500V6l9-2v11.500" /><ellipse cx="6.700" cy="17.500" rx="2.700" ry="2.100" /><ellipse cx="15.700" cy="15.500" rx="2.700" ry="2.100" /><path class="aus" d="M4 4l16 16" /></svg></button>
+          <label for="musik-regler">Music</label><output id="musik-wert" for="musik-regler"></output>
+          <input id="musik-regler" type="range" min="0" max="100" step="1" />
+        </div>
+        <div class="regler">
+          <button id="effekte" aria-label="Effects" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="note" d="M3 9h10.500a2.700 2.700 0 1 0-2.600-3.400M3 13h15a2.700 2.700 0 1 1-2.600 3.400M3 17h7.500a2 2 0 1 1-1.900 2.600" /><path class="aus" d="M4 4l16 16" /></svg></button>
+          <label for="effekte-regler">Effects</label><output id="effekte-wert" for="effekte-regler"></output>
+          <input id="effekte-regler" type="range" min="0" max="100" step="1" />
+        </div>
+      </div>
     </div>
 
     <div class="unten" lang="en">

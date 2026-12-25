@@ -18,7 +18,7 @@ Er macht auch von selbst Kunststücke; vor einer Karte dreht er eine Runde um si
 beginnt eine Rundreise von Gedicht zu Gedicht, die Verweildauer richtet sich nach der Textlänge (`leseZeit` in `js/app.js`).
 
 Im Flug läuft „The Spaces Between“ von Scott Buckley. Der Flieger tanzt dazu, Kunststücke enden auf dem Schlag, Nebel, Karten
-und Staub reagieren leicht mit. Musik (Notenknopf oder Taste M) und Geräusche (Lautsprecher) haben je einen eigenen Schalter.
+und Staub reagieren leicht mit. Hinter dem Lautsprecher-Knopf liegen zwei Regler, einer für die Musik (Taste M schaltet sie stumm) und einer für die Geräusche.
 Ohne Musik fliegt er wie zuvor. Bei „Bewegung reduzieren“ läuft die Musik, aber es tanzt nichts.
 
 Gelesen wird im Flug direkt auf der Karte im Raum. Lange Gedichte schiebt man mit Finger, Mausrad oder Pfeiltasten;
@@ -36,7 +36,7 @@ Kein Bauschritt, keine Bibliotheken: Was hier liegt, wird so ausgeliefert.
 - `js/papier.js` – das Blatt Papier, seine Knicke und die Figuren daraus
 - `js/bild.js` – Zeichnen mit WebGL2
 - `js/karten.js` – malt Gedichte und Titel als Bilder
-- `js/klang.js` – Geräusche: Wind, Boost, Papier, ohne Tondateien
+- `js/klang.js` – Geräusche: Wind, Boost, Papier. Die Klänge liegen fertig gemischt in `klang/geraeusche.m4a`; wo welcher liegt, steht in `STELLE`
 - `js/musik.js` – spielt die Musik ab und führt die Uhr, nach der sich alles richtet
 - `js/partitur.js` – Verlauf des Stücks (Lautstärke, Bass, Höhen, Akzente), vorab berechnet; gehört fest zur Tondatei
 - `js/tanz.js` – Tanzfiguren und ihre Reihenfolge (`FOLGE`)
@@ -45,4 +45,5 @@ Kein Bauschritt, keine Bibliotheken: Was hier liegt, wird so ausgeliefert.
 Lokal ansehen: `python -m http.server` in diesem Ordner. Direktes Öffnen der Datei reicht nicht.
 
 Damit es auf Handys flüssig bleibt: Wolken werden klein gemalt und hochgezogen, nur die nächsten Gedichte liegen
-ausgeschrieben im Speicher, die Karte zeichnet nur bei Bewegung, und die Schärfe passt sich dem Gerät an.
+ausgeschrieben im Speicher, die Karte zeichnet nur bei Bewegung, und die Schärfe passt sich dem Gerät an
+(`takten` in `js/app.js`). iPads bekommen die volle Ausstattung, der Stromsparmodus mit 30 Bildern je Sekunde wird erkannt.

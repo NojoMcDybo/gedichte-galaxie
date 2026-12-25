@@ -45,7 +45,7 @@ export class Welt {
     this.saetze = setzen(gedichte, regionen);
     this.farben = new Float32Array(regionen.flatMap((r) => [...r.f[0], ...r.f[1], ...r.a]));
     this.puffs = this.wolkenBauen(sparsam ? 118 : 66);
-    this.stufe = 1;
+    this.stufe = 1; this.nahW = 1; this.puffs.forEach((p, i) => { p.immer = (i * 5) % 8 < 5; p.da = 1; p.r = null; });
     const z = zufall(5);
     this.sterne = new Float32Array((sparsam ? 520 : 900) * 8);
     for (let i = 0; i < this.sterne.length; i += 8) {
@@ -57,7 +57,7 @@ export class Welt {
     this.staub = new Float32Array(this.staubN * 8); this.striche = new Float32Array(this.staubN * 8);
     this.dK = new Float32Array(gedichte.length * 28); this.dP = new Float32Array(gedichte.length * 8);
     this.dN = new Float32Array(regionen.length * 19);
-    this.dW = [new Float32Array(this.puffs.length * 14), new Float32Array(this.puffs.length * 14)];
+    this.dW = [new Float32Array(this.puffs.length * 18), new Float32Array(this.puffs.length * 18)];
     this.nW = [0, 0]; this.nK = this.nP = this.nN = 0;
     this.grund = [[0, 0, 0], [0, 0, 0], [0, 0, 0]].map((_, i) => [...regionen[0].f[i]]);
     // Treibende Wörter
@@ -129,31 +129,46 @@ export class Welt {
     const rg = this.region || regionen[0], kf = 1 - Math.exp(-dt * 2.2);
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const d = rg.f[i][j] - this.grund[i][j]; this.grund[i][j] += d * kf; if (Math.abs(d) > 0.004) lebt = true; }
 
-    // Wolken, hinten zuerst
-    const zahl = this.stufe < 1 ? 0.6 : 1; let nah = 0, fern = 0;
+    // Wolken, hinten zuerst. Reihenfolge und Durchsicht hängen nur von der Entfernung ab, nicht vom Blickwinkel: So springt beim Umschauen nichts.
+    let nah = 0, fern = 0; const [d0, d1] = this.dW, halb = Math.atan(Math.hypot(halbB, halbH) / skala), frei = glatt(0.02, 0.3, u);
     for (const p of this.puffs) {
       const k = p.frei ? 1 : mische(1 / WEITE, 1, u);
       p.x = p.X * k; p.y = p.Y * k; p.z = p.Z * u;
       if (p.weit) { p.x += E[0]; p.y += E[1]; p.z = p.Z + E[2]; }
-      p.t = (p.x - E[0]) * F[0] + (p.y - E[1]) * F[1] + (p.z - E[2]) * F[2];
+      p.L = Math.hypot(p.x - E[0], p.y - E[1], p.z - E[2]);
+      if (!u) p.r = null;
     }
-    this.puffs.sort((a, b) => b.t - a.t);
-    let nr = 0;
+    this.puffs.sort((a, b) => b.L - a.L);
+    // Schwache Geräte lassen einen festen Teil der Wolken weg. Der blendet langsam aus, die übrigen werden etwas dichter.
+    const weg = Math.min(1, dt / 1.6); this.nahW += Math.max(-weg, Math.min(weg, (this.stufe > 0 ? 1 : 0) - this.nahW));
+    this.dichte = (this.dichte || 1) + ((this.stufe < 1 ? 1.5 : 1) - (this.dichte || 1)) * weg;
     for (const p of this.puffs) {
-      if (p.t < 40 || (zahl < 1 && (nr++ * 5) % 8 >= 5)) continue;
-      const k = p.frei ? 1 : mische(1 / WEITE, 1, u), ak = mk ? mk * M.akzent(Math.min(6, p.t / 2400)) : 0, g = p.g * k * (1 + 0.03 * ak + (mk && 0.03 * mk * M.laut)), s = skala / p.t;
-      const sx = ((p.x - E[0]) * R[0] + (p.y - E[1]) * R[1] + (p.z - E[2]) * R[2]) * s, sy = ((p.x - E[0]) * U[0] + (p.y - E[1]) * U[1] + (p.z - E[2]) * U[2]) * s;
-      const gp = g * s * 1.42 * p.st;
-      if (Math.abs(sx) - gp > halbB || Math.abs(sy) - gp > halbH) continue;
-      let a = p.a * (p.frei ? u : 1) * mische(1, glatt(40, 650, p.t), u) / zahl;
-      if (a < 0.004) continue;
-      const vorn = u * (1 - glatt(700, 1300, p.t)) * (1 - this.lesen * 0.8);
-      const w = p.w + (ruhig ? 0 : p.d * zeit * u);
-      // Ab und zu leuchtet eine Wolke von innen auf.
-      const licht = (mk ? 1 + mk * 0.22 * M.laut + ak * (0.3 + 0.35 * M.tief) : 1) * (p.bl && u > 0 && !ruhig ? 1 + 1.5 * u * Math.max(0, Math.sin(zeit * p.bl + p.w * 9)) ** 18 : 1), B0 = p.B[0] * licht, B1 = p.B[1] * licht, B2 = p.B[2] * licht;
-      if (vorn < 0.99) this.dW[0].set([p.x, p.y, p.z, g, w, p.v, a * (1 - vorn), p.st, ...p.A, B0, B1, B2], fern++ * 14);
+      p.da += Math.max(-weg, Math.min(weg, (p.immer || this.stufe >= 1 ? 1 : 0) - p.da)); const L = p.L; if (p.da <= 0 || L < 1) continue;
+      const a = p.a * p.da * this.dichte * (p.frei ? u : 1) * mische(1, glatt(60, 750, L), u); if (a < 0.004) continue;
+      let nx = (E[0] - p.x) / L, ny = (E[1] - p.y) / L, nz = (E[2] - p.z) / L;
+      // Lage im Raum: schaut zum Betrachter, wird aber nur so weit nachgedreht wie nötig und rollt nicht mit.
+      let [rx, ry, rz] = p.r || R, q = rx * nx + ry * ny + rz * nz; rx -= nx * q; ry -= ny * q; rz -= nz * q; q = Math.hypot(rx, ry, rz);
+      if (q > 0.01) { rx /= q; ry /= q; rz /= q; if (u) { if (p.r) { p.r[0] = rx; p.r[1] = ry; p.r[2] = rz; } else p.r = [rx, ry, rz]; } } else [rx, ry, rz] = R;
+      const k = p.frei ? 1 : mische(1 / WEITE, 1, u), puls = mk && !p.weit ? 1 + 0.02 * mk * M.laut : 1, g = p.g * k * puls;
+      if (Math.acos(Math.max(-1, Math.min(1, -(nx * F[0] + ny * F[1] + nz * F[2])))) - Math.atan((g * 1.42 * p.st) / L) > halb) continue;
+      let ux = ny * rz - nz * ry, uy = nz * rx - nx * rz, uz = nx * ry - ny * rx;
+      if (frei < 1) { // zwischen flacher Karte und Raum weich überblenden
+        const dreh = Math.atan2(rx * U[0] + ry * U[1] + rz * U[2], rx * R[0] + ry * R[1] + rz * R[2]) * frei, c = Math.cos(dreh), s = Math.sin(dreh);
+        nx = mische(-F[0], nx, frei); ny = mische(-F[1], ny, frei); nz = mische(-F[2], nz, frei); q = Math.hypot(nx, ny, nz); nx /= q; ny /= q; nz /= q;
+        rx = R[0] * c + U[0] * s; ry = R[1] * c + U[1] * s; rz = R[2] * c + U[2] * s; q = rx * nx + ry * ny + rz * nz; rx -= nx * q; ry -= ny * q; rz -= nz * q; q = Math.hypot(rx, ry, rz); rx /= q; ry /= q; rz /= q;
+        ux = ny * rz - nz * ry; uy = nz * rx - nx * rz; uz = nx * ry - ny * rx;
+      }
+      const vorn = u * (1 - glatt(700, 1400, L)) * (1 - this.lesen * 0.8), w = p.w + (ruhig ? 0 : p.d * zeit * u), cw = Math.cos(w), sw = Math.sin(w), gx = g * p.st, gy = g / Math.sqrt(p.st);
+      // Zur Musik wird der Nebel sachte heller. Ab und zu leuchtet eine Wolke langsam von innen auf.
+      let licht = p.bl && u > 0 && !ruhig ? 1 + 0.9 * u * Math.max(0, Math.sin(zeit * p.bl + p.w * 9)) ** 8 : 1;
+      if (mk) { const e = p.weit ? 6 : Math.min(6, L / 2400); licht *= 1 + mk * (0.18 * M.laut + (0.05 + 0.1 * M.tief) * (M.akzent(e - 0.2) + M.akzent(e) + M.akzent(e + 0.3)) / 3); }
+      const setzen = (d, n, al) => {
+        d[n] = p.x; d[n + 1] = p.y; d[n + 2] = p.z; d[n + 3] = al; d[n + 4] = gx * (rx * cw + ux * sw); d[n + 5] = gx * (ry * cw + uy * sw); d[n + 6] = gx * (rz * cw + uz * sw); d[n + 7] = p.v;
+        d[n + 8] = gy * (ux * cw - rx * sw); d[n + 9] = gy * (uy * cw - ry * sw); d[n + 10] = gy * (uz * cw - rz * sw); d[n + 12] = p.A[0]; d[n + 13] = p.A[1]; d[n + 14] = p.A[2]; d[n + 15] = p.B[0] * licht; d[n + 16] = p.B[1] * licht; d[n + 17] = p.B[2] * licht;
+      };
+      if (vorn < 0.99) setzen(d0, fern++ * 18, a * (1 - vorn));
       // Vor den Gedichten bleiben Schwaden dünn, damit man lesen kann.
-      if (vorn > 0.01 && this.stufe > 0) this.dW[1].set([p.x, p.y, p.z, g, w, p.v, a * vorn * 0.55, p.st, ...p.A, B0, B1, B2], nah++ * 14);
+      if (vorn > 0.01 && this.nahW > 0) setzen(d1, nah++ * 18, a * vorn * 0.55 * this.nahW);
     }
     this.nW = [fern, nah];
 

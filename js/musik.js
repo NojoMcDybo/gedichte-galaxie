@@ -1,6 +1,7 @@
 // Musik: „The Spaces Between“ von Scott Buckley. Die Auswertung liegt fertig in partitur.js, deshalb kostet das Mittanzen
 // fast keine Rechenzeit, und die Bewegungen wissen schon vorher, wann der nächste Akzent kommt.
 import { glatt, mische } from './welt.js';
+import { reglerKurve } from './klang.js';
 import { LAENGE, EINS, LAUT, TIEF, HELL, HOEHE, AKZENT } from './partitur.js';
 
 const zahlen = (s) => Float32Array.from(s, (c) => parseInt(c, 36) / 35);
@@ -12,8 +13,11 @@ function kurve(a, t) {
 }
 
 export class Musik {
-  constructor(quelle) {
-    this.quelle = quelle; this.ton = null; this.an = this.gemerkt(); this.soll = false; this.pegel = 0; this.gesetzt = -1;
+  // kontext: liefert die Tonanlage der Geräusche. Gebraucht wird sie nur auf iPhones, die die Lautstärke sonst nicht regeln lassen.
+  constructor(quelle, kontext) {
+    this.quelle = quelle; this.kontext = kontext; this.regler = null;
+    this.stellung = 0.8; try { const l = parseFloat(localStorage.getItem('galaxie-musik-laut')); if (l > 0 && l <= 1) this.stellung = l; } catch { /* egal */ }
+    this.ton = null; this.an = this.gemerkt(); this.soll = false; this.pegel = 0; this.gesetzt = -1;
     this.uhr = 0; this.zuletzt = -1; this.steht = 1;
     this.k = 0;                                   // wie stark getanzt wird: 0 = ohne Musik, 1 = voll
     this.b = -EINS; this.laut = this.tief = this.hell = 0; this.hoehe = 0.5; this.schlag = 0;
@@ -24,9 +28,16 @@ export class Musik {
   start(vonVorn) {
     this.soll = true; if (!this.an) return;
     if (vonVorn && this.ton) { this.ton.pause(); this.ton = null; }
-    if (!this.ton) { this.ton = new Audio(this.quelle); this.ton.loop = true; this.ton.volume = 0; this.pegel = 0; this.gesetzt = 0; }
+    if (!this.ton) { this.ton = new Audio(this.quelle); this.ton.loop = true; this.pegel = 0; this.gesetzt = 0; this.anschliessen(); }
     this.ton.play().catch(() => {});
   }
+  // Die meisten Browser regeln die Lautstärke direkt. iPhones ignorieren das, dort läuft die Musik über die Tonanlage.
+  anschliessen() {
+    const t = this.ton; this.regler = null; t.volume = 0.5; const geht = Math.abs(t.volume - 0.5) < 0.01; t.volume = geht ? 0 : 1; if (geht) return;
+    try { const k = this.kontext?.(); if (!k) return; const g = k.createGain(); g.gain.value = 0; k.createMediaElementSource(t).connect(g).connect(k.destination); this.regler = g; } catch { /* dann bleibt nur die Taste am Gerät */ }
+  }
+  stellen(v) { if (this.regler) this.regler.gain.setTargetAtTime(v, this.regler.context.currentTime, 0.03); else this.ton.volume = v; }
+  lautstaerke(v) { if (v > 0) { if (this.an) this.eilt = 0.6; this.stellung = v; try { localStorage.setItem('galaxie-musik-laut', String(v)); } catch { /* egal */ } } if (v > 0 !== this.an) this.schalten(v > 0); }
   stopp() { this.soll = false; }
   schalten(an) { this.an = an; try { localStorage.setItem('galaxie-musik', an ? 'an' : 'aus'); } catch { /* egal */ } if (an && this.soll) this.start(); }
   schlafen() { this.ton?.pause(); }
@@ -41,10 +52,10 @@ export class Musik {
 
   schritt(dt, ruhig, lesen) {
     const t = this.ton, spielt = this.an && this.soll;
-    // Lautstärke weich nachführen; ist sie unten, wird angehalten. (iPhones regeln sie nur an der Seite.)
-    this.pegel += ((spielt ? mische(0.85, 0.7, lesen) : 0) - this.pegel) * (1 - Math.exp(-dt * (spielt ? 1.4 : 3)));
+    // Lautstärke weich nachführen; ist sie unten, wird angehalten. 
+    this.pegel += ((spielt ? reglerKurve(this.stellung) * mische(1, 0.82, lesen) : 0) - this.pegel) * (1 - Math.exp(-dt * (spielt ? (this.eilt > 0 ? 9 : 1.4) : 3))); this.eilt = Math.max(0, (this.eilt || 0) - dt);
     if (t) {
-      const v = this.pegel < 0.01 ? 0 : this.pegel; if (Math.abs(v - this.gesetzt) > 0.004 || (!v && this.gesetzt)) { t.volume = v; this.gesetzt = v; }
+      const v = this.pegel < 0.002 ? 0 : Math.min(1, this.pegel); if (Math.abs(v - this.gesetzt) > 0.002 || (!v && this.gesetzt)) { this.stellen(v); this.gesetzt = v; }
       if (!spielt && !v && !t.paused) t.pause();
     }
     // Eigene Uhr, die gleichmäßig läuft und der Musik nur sanft nachgezogen wird: So ruckt nichts.

@@ -10,12 +10,15 @@ import { RADIUS } from './papier.js';
 const $ = (id) => document.getElementById(id);
 const TON = { heiter: ['light', '#f6c945'], nachdenklich: ['reflective', '#7aa0d8'], bissig: ['biting', '#e0603e'], zaertlich: ['tender', '#f087a8'] };
 const grob = matchMedia('(pointer: coarse)').matches;
-const sparsam = grob || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
+// iPads melden sich als Mac, haben aber einen Berührungsbildschirm. Sie sind stark genug für die volle Ausstattung.
+const apfel = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+const tablet = Math.min(screen.width, screen.height) >= 700;
+const sparsam = apfel ? !tablet : grob || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4;
 const ruheFrage = matchMedia('(prefers-reduced-motion: reduce)');
 
 const leinwand = $('bild');
 let bild, welt;
-const kam = new Kamera(), flug = new Flug(), klang = new Klang(), musik = new Musik('./musik/the-spaces-between.m4a');
+const kam = new Kamera(), flug = new Flug(), klang = new Klang(), musik = new Musik('./musik/the-spaces-between.m4a', () => klang.kontext());
 flug.musik = musik;
 let modus = 'karte';                       // karte | fall | flug | steigen
 let tiefe = 0, zeit = 0, fall = null, lesen = 0, offen = null;
@@ -25,8 +28,8 @@ const ein = { x: 0, y: 0, schub: 0, stoss: 0, boost: false, halten: false, maus:
 const tasten = new Set();
 
 // ---------- Bildschirm ----------
-const HOECHST = Math.min(devicePixelRatio || 1, grob ? 1.5 : 2);
-let schaerfe = Math.min(HOECHST, grob ? 1.25 : 1.5), decke = HOECHST;
+const HOECHST = Math.min(devicePixelRatio || 1, apfel && !tablet ? 2.5 : 2), TIEFST = apfel ? 1 : 0.7;
+let schaerfe = Math.min(HOECHST, apfel ? Math.sqrt(5.7e6 / (innerWidth * innerHeight)) : grob ? 1.25 : 1.5), decke = HOECHST;
 // Platz für Suchfeld oben und Knöpfe unten bleibt frei.
 const passend = () => Math.min((kam.B - (kam.B < 720 ? 44 : 20)) / MASS.b, (kam.H - (kam.B < 720 ? 210 : 158)) / MASS.h);
 const mitteY = () => (kam.B < 720 ? -30 : -14) / passend() * -1;
@@ -40,16 +43,20 @@ function messen() {
 }
 
 // Passt die Schärfe an das Gerät an: ruckelt es, wird das Bild etwas gröber statt langsamer.
-const takte = []; let ruhigSeit = 0;
+// Im Stromsparmodus zeigen iPhone und iPad aber grundsätzlich nur 30 Bilder je Sekunde. Dann hilft ein gröberes Bild nichts,
+// also: zwei Stufen herunter, und wenn das nichts bringt, zurück zur vollen Schärfe.
+const takte = []; let ruhigSeit = 0, probe = null, grenze = 21.5;
+function schaerfen(r) { schaerfe = r; bild.groesse(kam.B, kam.H, r); }
 function takten(ms) {
   if (modus === 'karte' || ms > 250) return;
-  takte.push(ms); if (takte.length < 45) return;
+  takte.push(ms); if (takte.length < (probe ? 30 : 45)) return;
   const mitte = takte.sort((a, b) => a - b)[Math.floor(takte.length * 0.6)]; takte.length = 0;
-  if (mitte > 21.5) {
-    ruhigSeit = 0;
-    if (schaerfe > 0.75) { decke = Math.min(decke, schaerfe * 0.97); schaerfe = Math.max(0.7, schaerfe * 0.84); } else if (welt.stufe > 0) welt.stufe -= 0.5;
-    bild.groesse(kam.B, kam.H, schaerfe);
-  } else if (mitte < 19 && ++ruhigSeit > 4 && schaerfe * 1.12 < decke) { ruhigSeit = 0; schaerfe *= 1.12; bild.groesse(kam.B, kam.H, schaerfe); }
+  if (mitte < 19) grenze = 21.5;
+  if (mitte > grenze) {
+    ruhigSeit = 0; const fest = mitte > 30 && mitte < 39; probe ||= { schaerfe, decke, mitte };
+    if (fest && mitte > probe.mitte * 0.9 && schaerfe <= Math.max(TIEFST, probe.schaerfe * 0.55) * 1.01) { decke = probe.decke; grenze = 42; schaerfen(probe.schaerfe); probe = null; return; }
+    if (schaerfe > TIEFST * 1.05) { decke = Math.min(decke, schaerfe * 0.97); schaerfen(Math.max(TIEFST, schaerfe * (fest ? 0.72 : Math.max(0.72, Math.min(0.88, Math.sqrt(17 / mitte)))))); } else if (welt.stufe > 0) welt.stufe -= 0.5;
+  } else { probe = null; if (mitte < 19 && ++ruhigSeit > 4 && schaerfe * 1.12 < decke) { ruhigSeit = 0; schaerfen(schaerfe * 1.12); } }
 }
 
 // ---------- Karte ----------
@@ -95,9 +102,10 @@ function hineinfallen() {
   zuklappen(); karte.fahrt = null; karte.vx = karte.vy = 0;
   const r = karte.s < passend() * 1.3 ? regionen[0] : naechste(karte.x, karte.y);
   const p = einstieg(r); welt.region = r;
-  klang.wecken(); musik.start(true); if (!ruheFrage.matches) setTimeout(() => klang.sturz(4.4), 120);
+  const sturzDauer = ruheFrage.matches ? 0.01 : musik.an ? 5.37 : 5; // mit Musik endet der Sturz auf der Eins des zweiten Takts
+  klang.wecken(); musik.start(true); if (!ruheFrage.matches) klang.sturz(sturzDauer);
   flug.start(p); ein.blick = [0, 0]; maus.da = false;
-  fall = new Fall(karte, { p, gier: 0, nick: 0 }, false, ruheFrage.matches ? 0.01 : musik.an ? 5.37 : 5); // mit Musik endet der Sturz auf der Eins des zweiten Takts
+  fall = new Fall(karte, { p, gier: 0, nick: 0 }, false, sturzDauer);
   if (ruheFrage.matches) ueberblenden(() => setzeModus('fall')); else setzeModus('fall');
 }
 function auftauchen() {
@@ -109,7 +117,7 @@ function auftauchen() {
   if (ruheFrage.matches) ueberblenden(() => setzeModus('steigen')); else setzeModus('steigen');
 }
 function setzeModus(m) {
-  modus = m; document.body.dataset.modus = m; ein.boost = false; regung(); takte.length = 0; stick(false);
+  modus = m; document.body.dataset.modus = m; mischerAuf(false); ein.boost = false; regung(); takte.length = 0; stick(false);
   $('uebersicht').title = m === 'karte' ? 'Show everything' : 'Back to the map';
   hinweis(); wecken();
 }
@@ -286,8 +294,8 @@ leinwand.addEventListener('mousedown', (e) => { if (e.button !== 2 || modus !== 
 addEventListener('mouseup', (e) => { if (e.button === 2 && trickTaste === 'maus') trickTaste = ''; });
 
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { if (offen || welt?.fokus) zuklappen(); else if (!$('regionen').hidden) $('regionen').hidden = true; else if (modus === 'flug' && e.target.tagName !== 'INPUT') auftauchen(); listeZu(); return; }
-  if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape') { if (!$('mischer').hidden) { mischerAuf(false); $('ton').focus(); } else if (offen || welt?.fokus) zuklappen(); else if (!$('regionen').hidden) $('regionen').hidden = true; else if (modus === 'flug' && e.target.tagName !== 'INPUT') auftauchen(); listeZu(); return; }
+  if ((e.target.tagName === 'INPUT' && !(e.target.type === 'range' && e.key.toLowerCase() === 'm')) || e.ctrlKey || e.metaKey || e.altKey) return;
   if (offen) { if (e.key === 'ArrowLeft') blaettern(-1); else if (e.key === 'ArrowRight') blaettern(1); return; }
   const t = e.key.toLowerCase();
   if ((modus === 'flug' || modus === 'fall') && !e.repeat && t === 'm') { musikSchalten(); return; }
@@ -381,17 +389,30 @@ function ketteZeigen() {
   const e = $('kette'), n = Math.max(flug.kette, flug.schleife); if (n > 1 || flug.schleife) { e.textContent = '×' + n; e.classList.add('da'); clearTimeout(ketteT); ketteT = setTimeout(() => e.classList.remove('da'), 1100); }
   if (e.classList.contains('da')) e.style.transform = `translate(${Math.min(kam.B - 60, flug.sx + flug.sr)}px, ${flug.sy - flug.sr}px)`;
 }
-function musikZeigen() { const t = $('musik'); t.setAttribute('aria-pressed', String(musik.an)); t.title = musik.an ? 'Music on (M)' : 'Music off (M)'; }
+// Mischer: Musik und Geräusche getrennt regeln. Ganz links ist aus, ein Tipp auf das Symbol schaltet stumm und wieder an.
+const REGLER = [['musik', musik, () => musik.stellung], ['effekte', klang, () => klang.laut]];
+function mischerZeigen() {
+  for (const [n, q, laut] of REGLER) {
+    const v = q.an ? Math.round(laut() * 100) : 0, r = $(n + '-regler'), k = $(n); r.value = v; r.style.setProperty('--w', v + '%'); r.setAttribute('aria-valuetext', v ? v + ' percent' : 'off');
+    $(n + '-wert').textContent = v || 'off'; k.setAttribute('aria-pressed', String(q.an));
+  }
+  $('ton').setAttribute('aria-pressed', String(musik.an || klang.an));
+}
+function mischerAuf(auf) { $('mischer').hidden = !auf; $('ton').setAttribute('aria-expanded', String(auf)); }
 function musikSchalten() {
-  musik.schalten(!musik.an); musikZeigen(); if (modus !== 'flug') return;
+  musik.schalten(!musik.an); mischerZeigen(); if (modus !== 'flug' || !$('mischer').hidden) return;
   const h = $('hinweis'); clearTimeout(hinweisT); h.textContent = musik.an ? '“The Spaces Between” by Scott Buckley' : 'Music off'; h.classList.add('da'); hinweisT = setTimeout(() => h.classList.remove('da'), 4000);
 }
-$('musik').onclick = musikSchalten; musikZeigen();
+$('ton').onclick = () => { klang.wecken(); mischerAuf($('mischer').hidden); };
+$('musik').onclick = musikSchalten;
+$('effekte').onclick = () => { klang.schalten(!klang.an); mischerZeigen(); };
+for (const [n, q] of REGLER) $(n + '-regler').oninput = (e) => { regung(); q.lautstaerke(e.target.value / 100); mischerZeigen(); };
+$('effekte-regler').onchange = () => klang.karte(0, 1); // Hörprobe beim Loslassen
+addEventListener('pointerdown', (e) => { if (!$('mischer').hidden && !e.target.closest('#mischer, #ton')) mischerAuf(false); }, true);
+mischerZeigen();
 flug.beiFalten = () => klang.falten();
 flug.beiTrick = (n) => klang.trick(n);
 flug.beiBoost = () => { klang.boost(); if (grob && !ruheFrage.matches) try { navigator.vibrate?.(18); } catch { /* egal */ } };
-function tonZeigen() { const t = $('ton'); t.setAttribute('aria-pressed', String(klang.an)); t.title = klang.an ? 'Sound on' : 'Sound off'; }
-$('ton').onclick = () => { klang.schalten(!klang.an); tonZeigen(); }; tonZeigen();
 
 // ---------- Rundreise ----------
 // Wer 30 Sekunden nichts tut, wird von Gedicht zu Gedicht geflogen. Vor jedem bleibt man so lange, wie das Lesen dauert.
@@ -406,7 +427,7 @@ function karteVor() {
 flug.karteVor = karteVor;
 function regung() { stillSeit = 0; if (selbst) { selbst = flug.gemach = false; tour = null; hinweis(); } }
 function rundreise(dt) {
-  if (modus !== 'flug' || offen || finger.size || tasten.size || knopfBoost || ruheFrage.matches || document.activeElement === feld || !$('regionen').hidden) { stillSeit = 0; return; }
+  if (modus !== 'flug' || offen || finger.size || tasten.size || knopfBoost || ruheFrage.matches || document.activeElement === feld || !$('regionen').hidden || !$('mischer').hidden) { stillSeit = 0; return; }
   if (!selbst) {
     if (flug.auto && !flug.auto.steht) return;
     stillSeit += dt; if (stillSeit < 30) return;
@@ -499,7 +520,7 @@ function durchgang(jetzt) {
   if (modus === 'fall' && !ruhig && fall.t > 0.58 && !fall.gedreht) fall.gedreht = flug.trick('schraube');
   for (const g of welt.geklappt.splice(0)) klang.karte((g.sx / kam.B) * 2 - 1, 0.5 + 0.5 * glatt(2400, 600, g.entf));
   trickWeiter(); if (modus === 'flug') ketteZeigen(); zeigerZeigen();
-  klang.folgen({ tiefe, tempo: modus === 'flug' ? flug.tempo() : 900 * Math.sin(Math.PI * tiefe), boost: flug.boost, lesen });
+  klang.folgen({ tiefe, tempo: modus === 'flug' ? flug.tempo() : 900 * Math.sin(Math.PI * tiefe), boost: flug.boost, lesen, kurve: modus === 'flug' ? -flug.wg : 0 });
   malen(fz);
   if (lebt) requestAnimationFrame(durchgang); else laeuft = false;
 }
@@ -556,7 +577,7 @@ function einfacheListe() {
 }
 
 try {
-  bild = new Bild(leinwand, sparsam);
+  bild = new Bild(leinwand, sparsam, sparsam && !apfel);
   await schriftenLaden();
   kam.B = innerWidth; kam.H = innerHeight; karte.s = passend();
   welt = new Welt(bild, sparsam); welt.musik = musik;
@@ -568,3 +589,6 @@ try {
 
 // Nur für Messungen in der Konsole
 window.galaxie = { klang, musik, warten: (s) => { stillSeit += s; }, flug, stand: () => ({ falt: flug.lebendig ? flug.fertig : 0, figur: flug.figur, kette: flug.kette, zeiger: zArt, tour: tour && { titel: tour.g.title, t: tour.t, dauer: tour.dauer, steht: !!flug.auto?.steht }, modus, tiefe, schaerfe, stufe: welt?.stufe, karte: { ...karte }, ort: [...kam.e], tempo: flug.tempo(), boost: flug.boost, trick: flug.kunst?.name || null, selbst, ton: klang.k?.state || null, region: welt?.region?.name, offeneKarten: gedichte.filter((g) => g.auf > 0.5).length }) };
+
+// Geräusche schon holen, während man noch auf der Karte ist. Wer Daten spart, lädt sie erst beim Sturz.
+if (klang.an && !navigator.connection?.saveData) setTimeout(() => klang.holen(), 2500);

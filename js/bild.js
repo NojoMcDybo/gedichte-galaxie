@@ -29,18 +29,29 @@ void main(){vec2 p=(v-.5)*vec2(uSeite,1.)*(uSeite<1.?1.4:1.);
  float a=smoothstep(.95,.0,length(p-vec2(-.35,.3))),b=smoothstep(.9,.0,length(p-vec2(.45,-.25)));
  vec3 c=vec3(.016,.016,.05)+uA*.5+uB*(a*.5+b*.28)+uC*a*.1;o=vec4(c*.8,0.);}`;
 
-const DECKE_FS = `${KOPF}in vec2 v;out vec4 o;uniform sampler2D uT;
+// Zieht die klein gemalten Wolken weich hoch (kubisch, vier Griffe): Mit einfachem Hochziehen sieht man das Raster wandern.
+// SCHLICHT: für einfache Handys genügt ein Griff.
+const DECKE_FS = (schlicht) => `${KOPF}${schlicht ? '#define SCHLICHT\n' : ''}in vec2 v;out vec4 o;uniform sampler2D uT;
 float h(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-void main(){vec4 c=texture(uT,v);c.rgb+=(h(gl_FragCoord.xy)-.5)/170.;o=c;}`;
+
+#ifdef SCHLICHT
+void main(){vec4 x=texture(uT,v);x.rgb+=(h(gl_FragCoord.xy)-.5)/170.;o=x;}
+#else
+void main(){vec2 g=vec2(textureSize(uT,0)),p=v*g-.5,f=fract(p);p-=f;vec2 f2=f*f,f3=f2*f,e=1.-f;
+ vec2 a=e*e*e/6.,b=(4.-6.*f2+3.*f3)/6.,d=f3/6.,c=1.-a-b-d,s0=a+b,s1=c+d;vec2 t0=(p-.5+b/s0)/g,t1=(p+1.5+d/s1)/g;
+ vec4 x=(texture(uT,t0)*s0.x+texture(uT,vec2(t1.x,t0.y))*s1.x)*s0.y+(texture(uT,vec2(t0.x,t1.y))*s0.x+texture(uT,t1)*s1.x)*s1.y;
+ x.rgb+=(h(gl_FragCoord.xy)-.5)/170.;o=x;}
+#endif
+`;
 
 const ECKE = 'vec2 e=vec2(gl_VertexID&1,gl_VertexID>>1)*2.-1.;';
 
+// Jede Wolke bringt ihre eigene Lage im Raum mit (aX, aY), sie dreht sich also nicht mit der Kamera.
 const WOLKE_VS = `${KOPF}
-layout(location=0) in vec4 aOrt;layout(location=1) in vec4 aArt;layout(location=2) in vec3 aA;layout(location=3) in vec3 aB;
-uniform mat4 uM;uniform vec3 uR,uU;out vec2 v;out float a;out vec3 A,B;
-void main(){${ECKE}float c=cos(aArt.x),s=sin(aArt.x);vec2 q=mat2(c,s,-s,c)*(e*vec2(aArt.w,1./sqrt(aArt.w)))*aOrt.w;
- gl_Position=uM*vec4(aOrt.xyz+uR*q.x+uU*q.y,1.);
- float n=aArt.y;v=(vec2(mod(n,4.),floor(n/4.))+(e*.5+.5)*.98+.01)*.25;a=aArt.z;A=aA;B=aB;}`;
+layout(location=0) in vec4 aOrt;layout(location=1) in vec4 aX;layout(location=2) in vec4 aY;layout(location=3) in vec3 aA;layout(location=4) in vec3 aB;
+uniform mat4 uM;out vec2 v;out float a;out vec3 A,B;
+void main(){${ECKE}gl_Position=uM*vec4(aOrt.xyz+aX.xyz*e.x+aY.xyz*e.y,1.);
+ float n=aX.w;v=(vec2(mod(n,4.),floor(n/4.))+(e*.5+.5)*.98+.01)*.25;a=aOrt.w;A=aA;B=aB;}`;
 const WOLKE_FS = `${KOPF}in vec2 v;in float a;in vec3 A,B;out vec4 o;uniform sampler2D uT;
 void main(){vec4 t=texture(uT,v);float d=t.r*a;o=vec4(mix(A,B,t.g*t.g*1.15)*d,d*.86);}`;
 
@@ -96,8 +107,9 @@ const SPUR_VS = `${KOPF}layout(location=0) in vec4 aP;uniform mat4 uM;out float 
 const SPUR_FS = `${KOPF}in float a;out vec4 o;uniform vec4 uF;void main(){o=vec4(mix(uF.rgb,vec3(1.),.4)*a*uF.a,0.);}`;
 
 export class Bild {
-  constructor(leinwand, sparsam) {
-    this.leinwand = leinwand;
+  // sparsam = Handy, schlicht = Handy, dessen Leistung wir nicht kennen
+  constructor(leinwand, sparsam, schlicht = false) {
+    this.leinwand = leinwand; this.schlicht = schlicht;
     this.sparsam = sparsam;
     this.ebenen = sparsam ? 28 : 56;
     const gl = leinwand.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
@@ -110,14 +122,14 @@ export class Bild {
     const gl = this.gl;
     gl.disable(gl.DEPTH_TEST);
     this.p = {
-      malen: this.programm(VOLL_VS, WOLKE_MALEN), grund: this.programm(VOLL_VS, GRUND_FS), decke: this.programm(VOLL_VS, DECKE_FS),
+      malen: this.programm(VOLL_VS, WOLKE_MALEN), grund: this.programm(VOLL_VS, GRUND_FS), decke: this.programm(VOLL_VS, DECKE_FS(this.schlicht)),
       wolke: this.programm(WOLKE_VS, WOLKE_FS), karte: this.programm(KARTE_VS, KARTE_FS),
       schild: this.programm(SCHILD_VS, SCHILD_FS), punkt: this.programm(PUNKT_VS, PUNKT_FS),
       flieger: this.programm(FLIEGER_VS, FLIEGER_FS), stempel: this.programm(VOLL_VS, STEMPEL_FS), spur: this.programm(SPUR_VS, SPUR_FS),
     };
     this.leer = gl.createVertexArray();
     this.netz = {
-      wolke: this.puffer([4, 4, 3, 3], 1), karte: this.puffer([4, 4, 4, 4, 4, 4, 4], 1), schild: this.puffer([4, 4, 4, 4, 3], 1),
+      wolke: this.puffer([4, 4, 4, 3, 3], 1), karte: this.puffer([4, 4, 4, 4, 4, 4, 4], 1), schild: this.puffer([4, 4, 4, 4, 3], 1),
       punkt: this.puffer([4, 4], 0), spur: this.puffer([4], 0), flieger: this.puffer([3, 3, 3], 0),
     };
     // Das Papier entsteht für sich, mit Tiefe und glatten Kanten, und wird dann ins Bild gesetzt.
@@ -128,6 +140,12 @@ export class Bild {
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, Math.min(4, gl.getParameter(gl.MAX_SAMPLES)), art, N, N); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, ort, gl.RENDERBUFFER, x);
     }
     this.werk = w;
+    // Viele hauchdünne Schichten übereinander: Mit nur 256 Helligkeitsstufen rundet jede anders, und der Nebel flimmert. Deshalb feinere Stufen, wo es geht.
+    this.wolkenArt = gl.RGBA8;
+    if (!this.schlicht && (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))) {
+      const t = this.textur(4, 4, gl.RGBA16F, false), f = this.rahmen(t); if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) this.wolkenArt = gl.RGBA16F;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(f); gl.deleteTexture(t);
+    }
     // Wolkenformen malt die Grafikkarte einmal beim Start.
     this.wolken = this.textur(1024, 1024, gl.RGBA8, true);
     const f = this.rahmen(this.wolken);
@@ -223,12 +241,12 @@ export class Bild {
     if (this.leinwand.width !== B || this.leinwand.height !== H) { this.leinwand.width = B; this.leinwand.height = H; }
     this.r = r;
     // Wolken sind weich: Sie werden immer klein gemalt und dann hochgezogen. Das spart auf Handys am meisten.
-    const lang = this.sparsam ? 400 : 640, k = Math.min(1, lang / Math.max(B, H));
+    const lang = this.schlicht ? 400 : this.sparsam ? 448 : 720, k = Math.min(1, lang / Math.max(B, H));
     const kb = Math.round(B * k), kh = Math.round(H * k);
     if (!this.klein || this.klein.b !== kb || this.klein.h !== kh) {
       const gl = this.gl;
       if (this.klein) for (const x of this.klein.x) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); }
-      this.klein = { b: kb, h: kh, x: [0, 1].map(() => { const t = this.textur(kb, kh, gl.RGBA8, false); return { t, f: this.rahmen(t) }; }) };
+      this.klein = { b: kb, h: kh, x: [0, 1].map(() => { const t = this.textur(kb, kh, this.wolkenArt, false); return { t, f: this.rahmen(t) }; }) };
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
   }
@@ -245,8 +263,8 @@ export class Bild {
       gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.BLEND);
     } else { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
     if (zahl) {
-      const u = this.an('wolke'); this.laden('wolke', daten, zahl * 14); this.tex(0, gl.TEXTURE_2D, this.wolken);
-      gl.uniformMatrix4fv(u.uM, false, kam.m); gl.uniform3fv(u.uR, kam.r); gl.uniform3fv(u.uU, kam.u);
+      const u = this.an('wolke'); this.laden('wolke', daten, zahl * 18); this.tex(0, gl.TEXTURE_2D, this.wolken);
+      gl.uniformMatrix4fv(u.uM, false, kam.m);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, zahl);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.leinwand.width, this.leinwand.height);
